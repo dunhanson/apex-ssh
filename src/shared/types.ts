@@ -303,6 +303,26 @@ export interface CloudSyncConnectionView {
   user: string
 }
 
+export type CloudSyncBackend = 'github' | 'database'
+
+export interface GitHubSyncView {
+  active: CloudSyncBackend | null
+  connection: { owner: string; repository: string } | null
+  state: CloudSyncState
+  needsKey: boolean | null
+}
+
+export type GitHubSyncAction =
+  | { action: 'state' | 'start' | 'stop' | 'clear' | 'rotate' | 'copy' | 'discard' | 'activate-database' }
+  | { action: 'test'; owner: string; repository: string; token: string }
+  | { action: 'import'; key: string }
+
+export interface GitHubSyncResponse {
+  view: GitHubSyncView
+  error?: string
+  key?: string
+}
+
 export interface CloudSyncGenerateKeyResult {
   /** 仅在本次生成响应中提供，复制后界面立即清除。 */
   key: string
@@ -431,6 +451,7 @@ export const IPC = {
   UpdaterRestartAndInstall: 'updater:restart-and-install',
   /** 主 → 渲染：更新状态变更事件，payload 为 UpdateStatus */
   UpdaterStatusChanged: 'updater:status-changed',
+  GitHubSyncAction: 'cloud-sync:github-action',
   CloudSyncGetState: 'cloud-sync:get-state',
   CloudSyncGetConnection: 'cloud-sync:get-connection',
   CloudSyncSaveConnection: 'cloud-sync:save-connection',
@@ -604,6 +625,7 @@ export interface RendererApi {
     onStatusChanged: (cb: (status: UpdateStatus) => void) => () => void
   }
   cloudSync: {
+    github: (action: GitHubSyncAction) => Promise<GitHubSyncResponse>
     /** 当前云同步状态快照 */
     getState: () => Promise<CloudSyncState>
     /** 已保存的连接参数（不含密码）；未配置返回 null */

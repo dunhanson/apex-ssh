@@ -512,7 +512,7 @@ export function upsertPasswordForSync(entry: CompletePasswordCredential): void {
     id: entry.id,
     label: entry.label,
     blob: safeStorage.encryptString(entry.password).toString('base64'),
-    createdAt: entry.createdAt || Date.now()
+    createdAt: entry.createdAt ?? Date.now()
   }
   if (index === -1) passwords.push(record)
   else passwords[index] = record
@@ -560,7 +560,7 @@ export async function upsertKeyForSync(entry: CompleteKeyCredential): Promise<vo
         ? { passphraseBlob: safeStorage.encryptString(entry.passphrase).toString('base64') }
         : {}),
       file,
-      createdAt: entry.createdAt || Date.now()
+      createdAt: entry.createdAt ?? Date.now()
     }
     if (index === -1) keys.push(record)
     else keys[index] = record

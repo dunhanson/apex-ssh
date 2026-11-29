@@ -191,6 +191,7 @@ const api: RendererApi = {
   },
 
   cloudSync: {
+    github: (action) => ipcRenderer.invoke(IPC.GitHubSyncAction, action),
     getState: () => ipcRenderer.invoke(IPC.CloudSyncGetState),
     getConnection: () => ipcRenderer.invoke(IPC.CloudSyncGetConnection),
     saveConnection: (input: CloudSyncConnectionInput) =>

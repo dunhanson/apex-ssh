@@ -30,6 +30,8 @@ import { ScrollArea } from 'radix-ui'
 import type {
   AppSettings,
   CloudSyncConnectionInput,
+  CloudSyncBackend,
+  GitHubSyncView,
   CloudSyncState,
   EncryptedBackupStats,
   UpdateStatus
@@ -51,6 +53,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
+import { GitHubSyncSettings } from '@/components/GitHubSyncSettings'
 import { SettingsConfirmation } from '@/components/SettingsConfirmation'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
@@ -75,11 +78,13 @@ interface SettingsWorkspaceProps {
 function SettingToggle({
   checked,
   emphasized = false,
+  disabled = false,
   label,
   onChange
 }: {
   checked: boolean
   emphasized?: boolean
+  disabled?: boolean
   label: string
   onChange: (checked: boolean) => void
 }) {
@@ -87,6 +92,7 @@ function SettingToggle({
     <Switch
       checked={checked}
       emphasized={emphasized}
+      disabled={disabled}
       aria-label={label}
       onCheckedChange={onChange}
     />
@@ -219,7 +225,7 @@ interface SettingsCategoryItem {
 }
 
 export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsWorkspaceProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const settings = useSettings()
   const [category, setCategory] = useState<SettingsCategory>('terminal')
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
@@ -239,6 +245,11 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   const [importPreview, setImportPreview] = useState<EncryptedBackupStats | null>(null)
   const [importStrategy, setImportStrategy] = useState<'merge' | 'replace'>('merge')
   const [syncState, setSyncState] = useState<CloudSyncState | null>(null)
+  const syncLabel = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en
+  const [syncBackend, setSyncBackend] = useState<CloudSyncBackend>('github')
+  const [github, setGithub] = useState<GitHubSyncView | null>(null)
+  const [githubBusy, setGithubBusy] = useState(false)
+  const [databaseApplyAsk, setDatabaseApplyAsk] = useState(false)
   const [syncForm, setSyncForm] = useState({
     host: '',
     port: '5432',
@@ -298,7 +309,16 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
         })
       }
     })
-    const off = window.api.cloudSync.onStateChanged(setSyncState)
+    const refreshGitHub = () => {
+      void window.api.cloudSync.github({ action: 'state' }).then(({ view }) => {
+        if (mounted) setGithub(view)
+      }).catch(() => undefined)
+    }
+    refreshGitHub()
+    const off = window.api.cloudSync.onStateChanged(state => {
+      setSyncState(state)
+      refreshGitHub()
+    })
     return () => {
       mounted = false
       off()
@@ -355,7 +375,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     {
       id: 'sync',
       label: t('settings.cloudSync'),
-      description: t('settings.cloudSyncDescription'),
+      description: syncLabel('加密同步 SSH 主机和关联凭证', 'Sync encrypted SSH hosts and their credentials'),
       icon: CloudUpload
     },
     {
@@ -639,9 +659,22 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
         return t('settings.syncErrorUnknown')
     }
     if (syncState.lastSyncAt) {
-      return t('settings.syncLastSyncAt', { time: new Date(syncState.lastSyncAt).toLocaleString() })
+      if (!syncState.enabled) return t('settings.syncDisabled')
+      if (syncState.lastResult?.skipped) return syncLabel('部分记录未同步，请重试。', 'Some records did not sync. Try again.')
+      return syncLabel(`同步完成，已同步 ${syncState.syncedHostCount ?? 0} 台主机`, `Sync complete. ${syncState.syncedHostCount ?? 0} hosts synced.`)
     }
     return t('settings.syncNever')
+  }
+
+  const databaseActive = github?.active === 'database'
+  const backendBusy = syncBusy || githubBusy || Boolean(syncState?.syncing || github?.state.syncing)
+  const applyDatabase = async () => {
+    setDatabaseApplyAsk(false)
+    await runSyncAction(async () => {
+      const result = await window.api.cloudSync.github({ action: 'activate-database' })
+      setGithub(result.view)
+      return result.error ?? null
+    })
   }
 
   const updateStatusText = (): string => {    if (!updateStatus) return t('settings.updateLoading')
@@ -1118,6 +1151,21 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
           </TabsContent>
 
           <TabsContent value="sync" className="sync-settings">
+            <Tabs value={syncBackend} onValueChange={value => setSyncBackend(value as CloudSyncBackend)}>
+              <div className="settings-sync-method-row">
+              <TabsList className="settings-sync-method" aria-label={syncLabel('同步方式', 'Sync method')}>
+                <TabsTrigger value="github">GitHub</TabsTrigger>
+                <TabsTrigger value="database">{syncLabel('数据库', 'Database')}</TabsTrigger>
+              </TabsList>
+              {github?.active && <p className="settings-control-description">
+                {syncLabel('当前同步方式', 'Current sync method')} · {github.active === 'github' ? 'GitHub' : 'PostgreSQL'}
+              </p>}
+              </div>
+              <TabsContent value="github">
+                <GitHubSyncSettings view={github} refresh={setGithub} busy={backendBusy} setBusy={setGithubBusy} />
+              </TabsContent>
+              <TabsContent value="database">
+                <div className="settings-sync-database-type">PostgreSQL</div>
             <SettingsSection
               title={t('settings.syncConnection')}
               description={t('settings.syncConnectionHint')}
@@ -1182,7 +1230,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="solid"
                     className="w-full"
-                    disabled={syncBusy}
+                    disabled={backendBusy}
                     onClick={() => void saveSyncConnection()}
                   >
                     <Save data-icon="inline-start" />
@@ -1191,7 +1239,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="ghost"
                     className="w-full"
-                    disabled={syncBusy}
+                    disabled={backendBusy}
                     onClick={() => void testSyncConnection()}
                   >
                     <Unplug data-icon="inline-start" />
@@ -1229,13 +1277,13 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                         onClick={() => void copyGeneratedSyncKey()}>
                         {syncKeyCopied ? <Check /> : <Copy />}
                       </Button>
-                      <Button variant="icon" size="icon" disabled={syncBusy}
+                      <Button variant="icon" size="icon" disabled={backendBusy}
                         aria-label={t('settings.syncRegenerateKey')} title={t('settings.syncRegenerateKey')}
                         onClick={() => setRegenKeyAsk(true)}><RefreshCw /></Button>
                     </>}
                   </div>
                   {!syncState?.hasKey && !generatedSyncKey && !syncKeyMasked && (
-                    <Button variant="ghost" className="sync-generate" disabled={syncBusy} onClick={updateSyncKey}>
+                    <Button variant="ghost" className="sync-generate" disabled={backendBusy} onClick={updateSyncKey}>
                       <KeyRound data-icon="inline-start" />{syncKeyActionLabel}
                     </Button>
                   )}
@@ -1256,31 +1304,26 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   </div>
                   <SettingToggle
                     checked={syncState?.enabled ?? false}
+                    disabled={backendBusy || !databaseActive}
                     label={t('settings.syncEnable')}
                     onChange={(enabled) => void toggleSyncEnabled(enabled)}
                   />
                 </div>
                 <div className="sync-status-region">
                   <h3>{t('settings.syncStatusHeading')}</h3>
-                  <div className="sync-status-card" role="status" title={syncStatusText()}>
-                    <strong><RefreshCw aria-hidden="true" className={cn(syncState?.syncing && 'settings-status-spinning')} />
-                      {t(syncState?.syncing ? 'settings.syncSyncing' : syncState?.errorCode ? 'settings.syncStatusError' : !syncState?.enabled ? 'settings.syncDisabled' : syncState?.lastSyncAt ? 'settings.syncStatusNormal' : 'settings.syncNever')}
-                    </strong>
-                    <div className="sync-status-time"><small>{t('settings.syncTimeLabel')}</small>
-                      <span>{syncState?.lastSyncAt ? new Date(syncState.lastSyncAt).toLocaleString('sv-SE') : '-'}</span>
-                    </div>
-                    <div className="sync-status-grid">
-                      <span><small>{t('settings.syncHostCountLabel')}</small><b>{t('settings.syncHostCount', { count: syncState?.syncedHostCount ?? 0 })}</b></span>
-                      <span><small>{t('settings.syncCloudLabel')}</small><b>{t(syncState?.errorCode ? 'settings.syncCloudError' : syncState?.lastSyncAt ? 'settings.syncCloudNormal' : 'settings.syncNever')}</b></span>
-                    </div>
+                  <div className="sync-status-card" role="status" aria-busy={Boolean(syncState?.syncing)}>
+                    <strong><RefreshCw aria-hidden="true" className={cn(syncState?.syncing && 'settings-status-spinning')} />{syncStatusText()}</strong>
                   </div>
                 </div>
                 <div className="settings-backup-actions grid gap-3">
                   <Button
                     variant="solid"
                     className="w-full"
-                    disabled={syncBusy || !syncState?.enabled || syncState.syncing}
-                    onClick={() => void runSyncAction(async () => {
+                    disabled={backendBusy || !syncState?.configured || !syncState?.hasKey}
+                    onClick={() => {
+                      if (!databaseActive) { setDatabaseApplyAsk(true); return }
+                      if (!syncState?.enabled) { void toggleSyncEnabled(true); return }
+                      void runSyncAction(async () => {
                       const before = await window.api.cloudSync.getState()
                       if (!before.enabled || before.syncing) return null
                       const error = await window.api.cloudSync.syncNow()
@@ -1291,7 +1334,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                         }
                       }
                       return error
-                    })}
+                    })
+                    }}
                   >
                     <RefreshCw data-icon="inline-start" />
                     {t('settings.syncNow')}
@@ -1299,7 +1343,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="ghost"
                     className="w-full"
-                    disabled={syncBusy || !syncState?.configured}
+                    disabled={backendBusy || !databaseActive || !syncState?.configured}
                     onClick={() => setClearRemoteAsk(true)}
                   >
                     <Trash2 data-icon="inline-start" />
@@ -1315,6 +1359,12 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
             <SettingsConfirmation open={clearRemoteAsk} onOpenChange={setClearRemoteAsk}
               title={t('settings.syncClearConfirmTitle')} description={t('settings.syncClearConfirmDesc')}
               action={t('settings.syncClearConfirm')} busy={syncBusy} onConfirm={() => void clearRemote()} />
+            <SettingsConfirmation open={databaseApplyAsk} onOpenChange={setDatabaseApplyAsk}
+              title={syncLabel('应用数据库同步', 'Use database sync')}
+              description={syncLabel('确认后将停止原同步方式，并与数据库中的记录合并。同一条记录发生冲突时可能采用远端版本。', 'This stops the current sync method and merges records with the database. Conflicting records may keep the remote version.')}
+              action={syncLabel('应用并同步', 'Apply and sync')} destructive={false} busy={backendBusy} onConfirm={() => void applyDatabase()} />
+              </TabsContent>
+            </Tabs>
           </TabsContent>
 
           <TabsContent value="about" className="settings-restored settings-about">

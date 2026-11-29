@@ -1125,34 +1125,6 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   width: 16px;
   height: 16px;
 }
-.sync-status-time {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 14px;
-}
-.sync-status-card small {
-  color: var(--sync-muted);
-  font-size: 11px;
-  line-height: 16px;
-}
-.sync-status-card span,
-.sync-status-card b {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 400;
-}
-.sync-status-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 8px;
-}
-.sync-status-grid > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 .sync-settings .settings-section:last-of-type .settings-backup-actions > [data-slot='button'] {
   height: 32px;
   min-height: 32px;
@@ -1210,4 +1182,32 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
 .win-btn.win-close:hover {
   background: #c42b1c;
   color: #fff;
+}
+
+.settings-sync-method {
+  width: min(192px, 100%);
+}
+
+.settings-sync-method-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.settings-sync-database-type {
+  margin-bottom: 16px;
+  color: var(--color-dim);
+  font-size: 0.75rem;
+}
+
+.settings-sync-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sync-status-card > strong svg {
+  flex-shrink: 0;
 }
