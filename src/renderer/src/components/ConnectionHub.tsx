@@ -162,7 +162,7 @@ export function ConnectionHub({
           </span>
           <div className="flex-1" />
           <button
-            className="app-no-drag flex items-center gap-1.5 h-7 px-2.5 border border-line-strong rounded-sm font-mono text-[12px] leading-4 text-dim hover:text-fg hover:border-white/20 transition-colors cursor-pointer"
+            className="app-no-drag flex items-center gap-1.5 h-7 px-2.5 border border-line-strong rounded-sm font-mono text-[12px] leading-4 text-dim hover:text-fg hover:border-interaction/20 transition-colors cursor-pointer"
             title={t('sidebar.newConnection')}
             onClick={() => {
               onOpenChange(false)
@@ -175,7 +175,7 @@ export function ConnectionHub({
         </DialogHeader>
 
         <DialogBody className="flex-1 min-h-0 flex flex-col gap-3.5">
-          <div className="h-[42px] flex items-center gap-2.5 px-3 border border-line-strong bg-elevated rounded-sm focus-within:border-white/30 transition-colors">
+          <div className="h-[42px] flex items-center gap-2.5 px-3 border border-line-strong bg-elevated rounded-sm focus-within:border-interaction/30 transition-colors">
             <Search className="size-3.5 shrink-0 text-ghost" />
             <input
               className="flex-1 min-w-0 bg-transparent border-0 outline-none font-mono text-[14px] leading-5 text-fg placeholder:text-ghost"
@@ -204,7 +204,7 @@ export function ConnectionHub({
                   <ContextMenuTrigger asChild>
                     <button
                       data-connection-group
-                      className="w-full h-8 px-3.5 flex items-center gap-2 border-b border-line text-left cursor-pointer hover:bg-white/[0.02]"
+                      className="w-full h-8 px-3.5 flex items-center gap-2 border-b border-line text-left cursor-pointer hover:bg-interaction/[0.02]"
                       onClick={() => toggleGroup(group)}
                     >
                       <ChevronRight
@@ -248,8 +248,8 @@ export function ConnectionHub({
                             aria-selected={selectedHostId === host.id}
                             aria-describedby={host.description ? 'connection-host-description-tooltip' : undefined}
                             className={cn(
-                              'w-full min-h-11 px-4 py-2 flex items-center gap-2.5 border-b border-white/[0.045] text-left cursor-pointer transition-colors',
-                              'hover:bg-white/[0.03]',
+                              'w-full min-h-11 px-4 py-2 flex items-center gap-2.5 border-b border-interaction/[0.045] text-left cursor-pointer transition-colors',
+                              'hover:bg-interaction/[0.03]',
                               activeHostId === host.id && 'bg-surface',
                               selectedHostId === host.id && 'bg-accent'
                             )}
@@ -346,7 +346,7 @@ export function ConnectionHub({
           <div
             id="connection-host-description-tooltip"
             role="tooltip"
-            className="fixed z-[120] -translate-y-full w-max max-w-[min(360px,calc(100vw-32px))] px-2.5 py-1.5 border border-white/[0.14] rounded-sm bg-[#111] shadow-[0_8px_28px_rgba(0,0,0,0.55)] pointer-events-none font-sans text-[11px] leading-4 text-body whitespace-normal break-words"
+            className="fixed z-[120] -translate-y-full w-max max-w-[min(360px,calc(100vw-32px))] px-2.5 py-1.5 border border-interaction/[0.14] rounded-sm bg-elevated shadow-[0_8px_28px_rgba(0,0,0,0.55)] pointer-events-none font-sans text-[11px] leading-4 text-body whitespace-normal break-words"
             style={{ left: descriptionTooltip.left, top: descriptionTooltip.top }}
           >
             {descriptionTooltip.text}

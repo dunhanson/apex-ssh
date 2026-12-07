@@ -106,8 +106,8 @@ function Tab({ tab, side, active, isLast, onActivate, onClose, onAction }: TabPr
       }}
       className={cn(
         'app-no-drag flex items-center gap-[7px] pl-3 pr-2 cursor-pointer min-w-[120px] max-w-[180px] shrink-0',
-        'border-r border-white/[0.04] border-b border-b-transparent -mb-px transition-colors duration-100 group',
-        active ? 'bg-ink border-b-white' : 'hover:bg-white/[0.02]'
+        'border-r border-interaction/[0.04] border-b border-b-transparent -mb-px transition-colors duration-100 group',
+        active ? 'bg-ink border-b-white' : 'hover:bg-interaction/[0.02]'
       )}
     >
       {tab.kind === 'settings' ? (
@@ -125,7 +125,7 @@ function Tab({ tab, side, active, isLast, onActivate, onClose, onAction }: TabPr
         className={cn(
           'flex-1 truncate font-mono text-[12px] leading-4',
           active ? 'text-fg' : 'text-dim',
-          dead && 'line-through decoration-white/30'
+          dead && 'line-through decoration-interaction/30'
         )}
       >
         {tab.title}
@@ -271,7 +271,7 @@ export function TabBar({
     (tab) => tab.kind === 'settings' && tab.sessionId === activeLeft
   )
   return (
-    <div data-tab-bar className="app-drag h-[42px] shrink-0 flex items-stretch bg-panel border-b border-white/[0.06]">
+    <div data-tab-bar className="app-drag h-[42px] shrink-0 flex items-stretch bg-panel border-b border-interaction/[0.06]">
       <div
         className="flex items-stretch min-w-0 overflow-hidden"
         style={{ width: split ? `${ratio * 100}%` : '100%' }}
@@ -291,8 +291,8 @@ export function TabBar({
       {split && (
         <div
           className={cn(
-            'flex-1 flex items-stretch min-w-0 overflow-hidden border-l border-white/[0.06]',
-            focusSide === 'right' && 'bg-white/[0.01]'
+            'flex-1 flex items-stretch min-w-0 overflow-hidden border-l border-interaction/[0.06]',
+            focusSide === 'right' && 'bg-interaction/[0.01]'
           )}
         >
           <TabGroup
@@ -310,7 +310,7 @@ export function TabBar({
       )}
       {onOpenSettings && (
         <button
-          className={cn('app-no-drag tab-tool shrink-0', settingsActive && 'bg-white/[0.05] text-fg')}
+          className={cn('app-no-drag tab-tool shrink-0', settingsActive && 'bg-interaction/[0.05] text-fg')}
           title={t('settings.title')}
           aria-label={t('settings.title')}
           aria-pressed={settingsActive}

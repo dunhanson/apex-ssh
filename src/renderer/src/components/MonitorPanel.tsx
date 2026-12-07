@@ -15,12 +15,12 @@ interface MonitorPanelProps {
 }
 
 const COLORS = {
-  cpu: '#3987e5',
-  memory: '#199e70',
-  disk: '#c98500',
-  rx: '#d95926',
-  tx: '#d55181',
-  grid: 'rgba(255,255,255,0.06)'
+  cpu: 'var(--color-viz-cpu)',
+  memory: 'var(--color-viz-memory)',
+  disk: 'var(--color-viz-disk)',
+  rx: 'var(--color-viz-rx)',
+  tx: 'var(--color-viz-tx)',
+  grid: 'var(--color-viz-grid)'
 }
 
 export function MonitorPanel({ sessionId, state, onClose, onTogglePause, onChangeIface }: MonitorPanelProps) {
@@ -51,23 +51,23 @@ export function MonitorPanel({ sessionId, state, onClose, onTogglePause, onChang
   }
 
   return (
-    <div className="shrink-0 flex flex-col border-t border-white/[0.06] bg-panel" style={{ height }}>
+    <div className="shrink-0 flex flex-col border-t border-interaction/[0.06] bg-panel" style={{ height }}>
       {/* 高度拖拽条 */}
       <div
-        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-white/[0.08] transition-colors"
+        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-interaction/[0.08] transition-colors"
         onMouseDown={startHeightDrag}
         title={t('monitor.dragHeight')}
       />
 
       {/* 工具栏 */}
-      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.06]">
+      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-interaction/[0.06]">
         <Activity className="size-3.5 text-dim" />
         <span className="font-mono text-[12px] text-body">{t('monitor.title')}</span>
         <div className="flex-1" />
         <label className="flex items-center gap-1.5 text-[11px] font-mono text-dim">
           {t('monitor.refreshInterval')}
           <select
-            className="bg-surface border border-line rounded-sm px-1.5 py-0.5 text-body outline-none focus:border-white/20"
+            className="bg-surface border border-line rounded-sm px-1.5 py-0.5 text-body outline-none focus:border-interaction/20"
             value={intervalSec}
             onChange={(e) => setSettings({ monitorRefreshInterval: Number(e.target.value) })}
           >
@@ -204,7 +204,7 @@ function MetricCard({
   detailRight
 }: MetricCardProps) {
   return (
-    <div className="min-h-[148px] p-3 pb-2 rounded-sm border border-white/[0.06] bg-[#0a0a0a] flex flex-col gap-1.5">
+    <div className="min-h-[148px] p-3 pb-2 rounded-sm border border-interaction/[0.06] bg-raised flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
           <span className="font-mono text-[12px] text-dim">{name}</span>
@@ -260,7 +260,7 @@ function NetworkCard({
   const ifaceLabel = speedText ? `${selectedIface} · ${speedText}` : selectedIface
 
   return (
-    <div className="min-h-[148px] p-3 pb-2 rounded-sm border border-white/[0.06] bg-[#0a0a0a] flex flex-col gap-1.5">
+    <div className="min-h-[148px] p-3 pb-2 rounded-sm border border-interaction/[0.06] bg-raised flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -268,7 +268,7 @@ function NetworkCard({
             {editing && canSwitch ? (
               <select
                 autoFocus
-                className="bg-surface border border-line rounded-sm px-1 py-0 text-[10px] font-mono text-body outline-none focus:border-white/20"
+                className="bg-surface border border-line rounded-sm px-1 py-0 text-[10px] font-mono text-body outline-none focus:border-interaction/20"
                 value={selectedIface}
                 onChange={(e) => {
                   onChange(e.target.value)
@@ -309,7 +309,7 @@ function NetworkCard({
         </span>
       </div>
       <div className="flex-1 min-h-[60px] relative">
-        <div className="absolute top-0 right-0 z-5 flex items-center gap-2.5 font-mono text-[10px] text-faint bg-[rgba(8,8,8,0.7)] px-1 py-0.5 rounded-sm">
+        <div className="absolute top-0 right-0 z-5 flex items-center gap-2.5 font-mono text-[10px] text-faint bg-viz-surface/90 px-1 py-0.5 rounded-sm">
           <span className="flex items-center gap-1">
             <span className="size-1.5 rounded-full" style={{ background: COLORS.rx }} />
             {t('monitor.rx')}
@@ -473,7 +473,7 @@ function MetricChart({
                   y1={0}
                   x2={hoverPos.x}
                   y2={height}
-                  stroke="rgba(255,255,255,0.15)"
+                  stroke="var(--color-line-strong)"
                   strokeWidth={1}
                   strokeDasharray="3 3"
                 />
@@ -485,7 +485,7 @@ function MetricChart({
             )}
           </svg>
           {hoverIndex >= 0 && hoverIndex < samples.length && (
-            <div className="absolute top-0 left-0 z-10 font-mono text-[10px] text-body bg-[rgba(8,8,8,0.9)] px-1.5 py-0.5 rounded-sm border border-white/[0.06] pointer-events-none">
+            <div className="absolute top-0 left-0 z-10 font-mono text-[10px] text-body bg-raised/90 px-1.5 py-0.5 rounded-sm border border-interaction/[0.06] pointer-events-none">
               {tooltip(samples[hoverIndex])}
             </div>
           )}

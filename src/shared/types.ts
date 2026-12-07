@@ -211,6 +211,8 @@ export interface AppSettings {
   copyOnSelect: boolean
   /** 粘贴包含换行的内容前是否要求确认 */
   confirmMultilinePaste: boolean
+  /** 界面主题：自动跟随系统 / 浅色 / 深色 */
+  theme: 'system' | 'light' | 'dark'
   /** 界面语言：跟随系统 / 中文 / English */
   language: 'system' | 'zh-CN' | 'en-US'
   /** 是否显示会话信息栏（全部窗口同步） */
@@ -447,6 +449,8 @@ export const IPC = {
   CredsUpdatePassword: 'creds:update-password',
   CredsDeletePassword: 'creds:delete-password',
   SettingsGet: 'settings:get',
+  ThemeGet: 'theme:get',
+  ThemeChanged: 'theme:changed',
   SettingsSet: 'settings:set',
   /** 主 → 渲染：设置变更事件，payload 为 AppSettings */
   SettingsChanged: 'settings:changed',
@@ -611,6 +615,10 @@ export interface RendererApi {
     updatePassword: (id: string, label: string, password: string) => Promise<string | null>
     /** 删除密码；被主机引用时返回错误（含引用主机名） */
     deletePassword: (id: string) => Promise<string | null>
+  }
+  theme: {
+    get: () => Promise<'light' | 'dark'>
+    onChanged: (cb: (theme: 'light' | 'dark') => void) => () => void
   }
   settings: {
     get: () => Promise<AppSettings>

@@ -11,7 +11,7 @@ const Checkbox = React.forwardRef<
     ref={ref}
     data-slot="checkbox"
     className={cn(
-      'peer grid size-3.5 shrink-0 appearance-none place-content-center overflow-hidden rounded-sm border border-line-strong bg-transparent p-0 text-fg outline-none transition-colors focus-visible:border-white/30 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-white/25 data-[state=checked]:bg-white/10',
+      'peer grid size-3.5 shrink-0 appearance-none place-content-center overflow-hidden rounded-sm border border-line-strong bg-transparent p-0 text-fg outline-none transition-colors focus-visible:border-interaction/30 disabled:cursor-not-allowed disabled:opacity-40 data-[state=checked]:border-interaction/25 data-[state=checked]:bg-interaction/10',
       className
     )}
     {...props}

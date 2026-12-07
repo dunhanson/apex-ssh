@@ -635,7 +635,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
       key={entry.path}
       className={cn(
         'flex items-center gap-2 px-3 py-[5px] cursor-pointer font-mono text-[11px] transition-colors duration-75',
-        opts.selected ? 'bg-white/[0.07] text-fg' : 'text-dim hover:bg-white/[0.03]'
+        opts.selected ? 'bg-interaction/[0.07] text-fg' : 'text-dim hover:bg-interaction/[0.03]'
       )}
       onClick={opts.onClick}
       onDoubleClick={opts.onDoubleClick}
@@ -796,7 +796,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
     const value = side === 'local' ? localPathInput : pathInput
     return (
       <input
-        className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-white/20"
+        className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-interaction/20"
         value={value}
         aria-label={t(side === 'local' ? 'sftp.localPath' : 'sftp.remotePath')}
         spellCheck={false}
@@ -816,23 +816,23 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
   }
 
   return (
-    <div className="shrink-0 flex flex-col border-t border-white/[0.06] bg-panel" style={{ height }}>
+    <div className="shrink-0 flex flex-col border-t border-interaction/[0.06] bg-panel" style={{ height }}>
       {/* 高度拖拽条 */}
       <div
-        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-white/[0.08] transition-colors"
+        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-interaction/[0.08] transition-colors"
         onMouseDown={startHeightDrag}
         title={t('sftp.dragHeight')}
       />
 
       {/* 工具栏 */}
-      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.06]">
+      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-interaction/[0.06]">
         {mode === 'panel' ? (
           <>
             <button className="icon-btn" title={t('sftp.upLevel')} onClick={() => remotePath && refreshRemote(parentOf(remotePath))}>
               <ArrowUp className="size-3.5" />
             </button>
             <input
-              className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-white/20"
+              className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-interaction/20"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && refreshRemote(pathInput.trim() || '/')}
@@ -841,7 +841,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
             <div className="flex items-center gap-1 bg-elevated border border-line rounded-sm px-2 py-[3px]">
               <Search className="size-3 text-ghost shrink-0" />
               <input
-                className="bg-transparent border-none outline-none font-mono text-[11px] text-fg w-20 placeholder:text-[#2e2e2e]"
+                className="bg-transparent border-none outline-none font-mono text-[11px] text-fg w-20 placeholder:text-faint"
                 placeholder={t('sftp.filter')}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
@@ -875,7 +875,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
           <div className="flex-1" />
         )}
         <button
-          className={cn('icon-btn', mode === 'split' && '!text-fg bg-white/[0.06]')}
+          className={cn('icon-btn', mode === 'split' && '!text-fg bg-interaction/[0.06]')}
           title={mode === 'panel' ? t('sftp.toSplit') : t('sftp.toPanel')}
           onClick={() => setMode((m) => (m === 'panel' ? 'split' : 'panel'))}
         >
@@ -905,8 +905,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
         ) : (
           <>
             {/* 本地侧 */}
-            <div className="flex-1 min-w-0 flex flex-col border-r border-white/[0.06]">
-              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.04]">
+            <div className="flex-1 min-w-0 flex flex-col border-r border-interaction/[0.06]">
+              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-interaction/[0.04]">
                 <span className="w-10 shrink-0 text-center font-mono text-[10px] text-faint">
                   {t('sftp.local')}
                 </span>
@@ -1036,8 +1036,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
               </button>
             </div>
             {/* 远程侧 */}
-            <div className="flex-1 min-w-0 flex flex-col border-l border-white/[0.06]">
-              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.04]">
+            <div className="flex-1 min-w-0 flex flex-col border-l border-interaction/[0.06]">
+              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-interaction/[0.04]">
                 <span className="w-10 shrink-0 text-center font-mono text-[10px] text-faint">
                   {t('sftp.remote')}
                 </span>
@@ -1053,7 +1053,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
 
         {/* 拖拽目标高亮遮罩 */}
         {dragOver && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 border-2 border-dashed border-white/25 pointer-events-none">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 border-2 border-dashed border-interaction/25 pointer-events-none">
             <span className="font-mono text-[12px] text-fg">{t('sftp.dropTo', { path: remotePath })}</span>
           </div>
         )}
@@ -1061,8 +1061,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
 
       {/* 传输队列 */}
       {transfers.length > 0 && (
-        <div className="shrink-0 border-t border-white/[0.06]">
-          <div className="h-6 flex items-center justify-between px-3 border-b border-white/[0.04]">
+        <div className="shrink-0 border-t border-interaction/[0.06]">
+          <div className="h-6 flex items-center justify-between px-3 border-b border-interaction/[0.04]">
             <span className="font-mono text-[10px] tracking-[0.1em] text-ghost">{t('sftp.queue')}</span>
             <button
               className="font-mono text-[10px] text-faint hover:text-dim cursor-pointer outline-none transition-colors"
@@ -1199,23 +1199,22 @@ function TransferRow({ item }: { item: TransferItem }) {
   return (
     <div className="flex items-center gap-2 px-3 py-[4px] font-mono text-[11px]">
       {item.direction === 'up' ? (
-        <ArrowUp className="size-3 shrink-0" style={{ color: '#4ade80' }} />
+        <ArrowUp className="size-3 shrink-0 text-ok" />
       ) : (
-        <ArrowDown className="size-3 shrink-0" style={{ color: '#60a5fa' }} />
+        <ArrowDown className="size-3 shrink-0 text-transfer-download" />
       )}
       <span className="w-[180px] truncate text-dim" title={item.name}>{item.name}</span>
       <span className="w-[128px] shrink-0 whitespace-nowrap text-right text-faint">
         {fmtSize(item.transferred)} / {item.total > 0 ? fmtSize(item.total) : '…'}
       </span>
-      <div className={cn('flex-1 h-[3px] bg-white/[0.06] rounded-full overflow-hidden', !showTransferProgress && 'invisible')}>
+      <div className={cn('flex-1 h-[3px] bg-interaction/[0.06] rounded-full overflow-hidden', !showTransferProgress && 'invisible')}>
         <div
           className={cn(
             'h-full transition-[width] duration-200',
-            item.status === 'error' ? 'bg-danger' : item.direction === 'up' ? 'bg-ok' : ''
+            item.status === 'error' ? 'bg-danger' : item.direction === 'up' ? 'bg-ok' : 'bg-transfer-download'
           )}
           style={{
-            width: `${pct}%`,
-            background: item.status === 'error' ? undefined : item.direction === 'down' ? '#60a5fa' : undefined
+            width: `${pct}%`
           }}
         />
       </div>

@@ -1,5 +1,5 @@
 import Store from 'electron-store'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, nativeTheme } from 'electron'
 import type { AppSettings } from '@shared/types'
 import { IPC } from '@shared/types'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-values'
@@ -24,6 +24,7 @@ export function getSettings(): AppSettings {
 export function setSettings(patch: Partial<AppSettings>): AppSettings {
   const next = normalizeSettings({ ...getSettings(), ...patch })
   store.set('settings', next)
+  nativeTheme.themeSource = next.theme
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.webContents.isDestroyed()) win.webContents.send(IPC.SettingsChanged, next)
   }

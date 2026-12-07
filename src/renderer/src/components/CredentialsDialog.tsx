@@ -241,7 +241,7 @@ export function CredentialsDialog({ open, onOpenChange, onBack }: CredentialsDia
                   </div>
                 ) : (
                   keys.map((k) => (
-                    <div key={k.id} className="flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-white/[0.03] cred-key-row">
+                    <div key={k.id} className="flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-interaction/[0.03] cred-key-row">
                       <KeyRound className="size-3.5 text-dim shrink-0" />
                       <div className="flex-1 min-w-0">
                         {editingKeyId === k.id ? (
@@ -340,7 +340,7 @@ export function CredentialsDialog({ open, onOpenChange, onBack }: CredentialsDia
                   </div>
                 ) : (
                   passwords.map((p) => (
-                    <div key={p.id} className="flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-white/[0.03] cred-pw-row">
+                    <div key={p.id} className="flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-interaction/[0.03] cred-pw-row">
                       <KeyRound className="size-3.5 text-dim shrink-0" />
                       {editingPasswordId === p.id ? (
                         <div

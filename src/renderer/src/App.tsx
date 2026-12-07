@@ -796,7 +796,7 @@ export default function App() {
                 {/* 分屏拖拽条 */}
                 <div
                   className={cn(
-                    'w-[5px] shrink-0 cursor-col-resize bg-white/[0.04] hover:bg-white/[0.12] transition-colors'
+                    'w-[5px] shrink-0 cursor-col-resize bg-interaction/[0.04] hover:bg-interaction/[0.12] transition-colors'
                   )}
                   onMouseDown={startDragRatio}
                 />

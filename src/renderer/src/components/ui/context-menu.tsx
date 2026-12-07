@@ -31,7 +31,7 @@ function ContextMenuItem({
     <ContextMenuPrimitive.Item
       className={cn(
         'px-3 py-[7px] font-mono text-[12px] text-dim cursor-pointer outline-none select-none',
-        'data-[highlighted]:bg-white/[0.06] data-[highlighted]:text-fg',
+        'data-[highlighted]:bg-interaction/[0.06] data-[highlighted]:text-fg',
         'data-[disabled]:text-ghost data-[disabled]:cursor-default',
         className
       )}

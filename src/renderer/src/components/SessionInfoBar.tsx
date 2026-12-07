@@ -46,7 +46,7 @@ export function SessionInfoBar({ host, status, sftpOpen, onToggleSftp, monitorOp
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="h-8 shrink-0 flex items-center justify-between pl-4 pr-2 border-b border-white/[0.06] bg-panel">
+        <div className="h-8 shrink-0 flex items-center justify-between pl-4 pr-2 border-b border-interaction/[0.06] bg-panel">
           <div className="flex items-center gap-2 min-w-0">
             <span className={dotClass(status)} />
             <span className="font-mono text-[11px] text-dim truncate">
@@ -56,7 +56,7 @@ export function SessionInfoBar({ host, status, sftpOpen, onToggleSftp, monitorOp
           </div>
           <div className="flex items-center gap-1">
             <button
-              className={cn('icon-btn', sftpOpen && '!text-fg bg-white/[0.06]')}
+              className={cn('icon-btn', sftpOpen && '!text-fg bg-interaction/[0.06]')}
               title={t('infoBar.sftp')}
               onClick={onToggleSftp}
             >
@@ -64,7 +64,7 @@ export function SessionInfoBar({ host, status, sftpOpen, onToggleSftp, monitorOp
               <span className="ml-1 font-mono text-[10px]">SFTP</span>
             </button>
             <button
-              className={cn('icon-btn', monitorOpen && '!text-fg bg-white/[0.06]')}
+              className={cn('icon-btn', monitorOpen && '!text-fg bg-interaction/[0.06]')}
               title={t('infoBar.monitor')}
               onClick={onToggleMonitor}
             >

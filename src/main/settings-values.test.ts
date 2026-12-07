@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings-values'
 
 describe('normalizeSettings', () => {
+  it('默认跟随系统，并保留合法的主题设置', () => {
+    expect(normalizeSettings({}).theme).toBe('system')
+    expect(normalizeSettings({ theme: 'invalid' as never }).theme).toBe('system')
+    for (const theme of ['system', 'light', 'dark'] as const) {
+      expect(normalizeSettings({ theme }).theme).toBe(theme)
+    }
+  })
+
   it('补齐界面与传输偏好，兼容旧下载目录行为', () => {
     expect(normalizeSettings({ downloadDir: 'C:\\Downloads' })).toMatchObject({
       downloadDirectoryMode: 'fixed', compactMode: false, interfaceAnimations: true,

@@ -909,7 +909,16 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
             </TabsContent>
 
 <TabsContent value="interface" className="settings-restored">
-<SettingsSection title={t('settings.appearanceGroup')} ><div className="settings-form-grid"><div className="settings-preference-field "><Label htmlFor="settings-theme">{t('settings.theme')}</Label><Select value="dark" disabled><SelectTrigger id="settings-theme" title={t('settings.darkOnly')}><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="dark">{t('settings.darkTheme')}</SelectItem></SelectGroup></SelectContent></Select></div><div className="settings-preference-field "><Label htmlFor="settings-language">{t('settings.language')}</Label><SettingSelect id="settings-language" value={String(settings.language)} options={[{ value: 'system', label: t('settings.langSystem') }, { value: 'zh-CN', label: t('settings.langZh') }, { value: 'en-US', label: t('settings.langEn') }]} onChange={(value) => patch({ language: value as AppSettings['language'] })} /></div></div></SettingsSection>
+<SettingsSection title={t('settings.appearanceGroup')} ><div className="settings-form-grid"><div className="settings-preference-field "><Label htmlFor="settings-theme">{t('settings.theme')}</Label><SettingSelect
+  id="settings-theme"
+  value={settings.theme}
+  options={[
+    { value: 'light', label: t('settings.lightTheme') },
+    { value: 'dark', label: t('settings.darkTheme') },
+    { value: 'system', label: t('settings.automaticTheme') }
+  ]}
+  onChange={(value) => patch({ theme: value as AppSettings['theme'] })}
+/></div><div className="settings-preference-field "><Label htmlFor="settings-language">{t('settings.language')}</Label><SettingSelect id="settings-language" value={String(settings.language)} options={[{ value: 'system', label: t('settings.langSystem') }, { value: 'zh-CN', label: t('settings.langZh') }, { value: 'en-US', label: t('settings.langEn') }]} onChange={(value) => patch({ language: value as AppSettings['language'] })} /></div></div></SettingsSection>
 <SettingsSection title={t('settings.layoutGroup')} ><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.compactMode')}</div><p className="settings-control-description">{t('settings.compactModeDescription')}</p></div><SettingToggle checked={settings.compactMode} label={t('settings.compactMode')} onChange={(compactMode) => patch({ compactMode })} /></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.showTabBar')}</div><p className="settings-control-description">{t('settings.showTabBarDescription')}</p></div><span title={t('settings.notAvailable')}><Switch checked={true} disabled aria-label={t('settings.showTabBar')} /></span></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.interfaceAnimations')}</div><p className="settings-control-description">{t('settings.interfaceAnimationsDescription')}</p></div><SettingToggle checked={settings.interfaceAnimations} label={t('settings.interfaceAnimations')} onChange={(interfaceAnimations) => patch({ interfaceAnimations })} /></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.showSessionInfoBar')}</div><p className="settings-control-description">{t('settings.showSessionInfoBarDescription')}</p></div><SettingToggle checked={settings.showSessionInfoBar} label={t('settings.showSessionInfoBar')} onChange={(showSessionInfoBar) => patch({ showSessionInfoBar })} /></div></SettingsSection>
 </TabsContent>
 
@@ -1397,7 +1406,15 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     else void window.api.updater.restartAndInstall()
                   } else void window.api.updater.check()
                 }}><RefreshCw data-icon="inline-start" className={cn(['checking','downloading'].includes(updateStatus?.state ?? '') && 'settings-status-spinning')} />{t(updateStatus?.state === 'downloaded' ? 'settings.restartNow' : updateStatus?.state === 'checking' ? 'settings.updateCheckingButton' : updateStatus?.state === 'downloading' ? 'settings.updateDownloadingButton' : updateStatus?.state === 'error' ? 'settings.updateRetry' : 'settings.checkUpdate')}</Button>
-                <Button variant="secondary" onClick={() => void window.api.updater.openProject()}><img src={githubUrl} alt="" width={14} height={14} />GitHub</Button>
+                <Button variant="secondary" onClick={() => void window.api.updater.openProject()}>
+                  <span
+                    aria-hidden="true"
+                    data-icon="inline-start"
+                    className="pointer-events-none shrink-0 bg-current"
+                    style={{ mask: `url("${githubUrl}") center / contain no-repeat` }}
+                  />
+                  GitHub
+                </Button>
               </div>
             </SettingsSection>
 

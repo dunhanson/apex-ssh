@@ -168,6 +168,14 @@ const api: RendererApi = {
     deletePassword: (id: string) => ipcRenderer.invoke(IPC.CredsDeletePassword, id)
   },
 
+  theme: {
+    get: () => ipcRenderer.invoke(IPC.ThemeGet),
+    onChanged: (cb) => {
+      const listener = (_e: IpcRendererEvent, theme: 'light' | 'dark') => cb(theme)
+      ipcRenderer.on(IPC.ThemeChanged, listener)
+      return () => ipcRenderer.removeListener(IPC.ThemeChanged, listener)
+    }
+  },
   settings: {
     get: () => ipcRenderer.invoke(IPC.SettingsGet),
     set: (patch) => ipcRenderer.invoke(IPC.SettingsSet, patch),
