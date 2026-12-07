@@ -207,7 +207,6 @@ async function main() {
       await b.getByRole('tab', { name: 'GitHub' }).click()
       await button(b, '立即同步').click()
       await b.getByRole('alertdialog').getByRole('button', { name: '应用并同步', exact: true }).click()
-      await b.getByText('当前同步方式 · GitHub', { exact: true }).waitFor()
       await status(b, '已是最新')
       assert.equal((await action(b, { action: 'state' })).view.active, 'github')
       assert.equal(fixture.published(), 2)

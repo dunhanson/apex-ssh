@@ -1186,20 +1186,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
 
 .settings-sync-method {
   width: min(192px, 100%);
-}
-
-.settings-sync-method-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
   margin-bottom: 16px;
-}
-
-.settings-sync-database-type {
-  margin-bottom: 16px;
-  color: var(--color-dim);
-  font-size: 0.75rem;
 }
 
 .settings-sync-inline-actions {

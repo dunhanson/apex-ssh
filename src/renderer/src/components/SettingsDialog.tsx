@@ -31,6 +31,7 @@ import type {
   AppSettings,
   CloudSyncConnectionInput,
   CloudSyncBackend,
+  CloudSyncDatabaseType,
   GitHubSyncView,
   CloudSyncState,
   EncryptedBackupStats,
@@ -166,15 +167,17 @@ function SettingSelect({
   id,
   value,
   options,
-  onChange
+  onChange,
+  disabled
 }: {
   id: string
   value: string
+  disabled?: boolean
   options: Array<{ value: string; label: string }>
   onChange: (value: string) => void
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger id={id}>
         <SelectValue />
       </SelectTrigger>
@@ -244,19 +247,23 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   }, [backupCopied])
   const [importPreview, setImportPreview] = useState<EncryptedBackupStats | null>(null)
   const [importStrategy, setImportStrategy] = useState<'merge' | 'replace'>('merge')
-  const [syncState, setSyncState] = useState<CloudSyncState | null>(null)
+  const [databaseType, setDatabaseType] = useState<CloudSyncDatabaseType>('postgresql')
+  const [databaseStates, setDatabaseStates] = useState<Partial<Record<CloudSyncDatabaseType, CloudSyncState>>>({})
+  const syncState = databaseStates[databaseType]
+  const databaseName = databaseType === 'mysql' ? 'MySQL' : 'PostgreSQL'
   const syncLabel = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en
   const [syncBackend, setSyncBackend] = useState<CloudSyncBackend>('github')
   const [github, setGithub] = useState<GitHubSyncView | null>(null)
   const [githubBusy, setGithubBusy] = useState(false)
   const [databaseApplyAsk, setDatabaseApplyAsk] = useState(false)
-  const [syncForm, setSyncForm] = useState({
-    host: '',
-    port: '5432',
-    database: '',
-    user: '',
-    password: ''
+  const [syncForms, setSyncForms] = useState({
+    postgresql: { host: '', port: '5432', database: '', user: '', password: '' },
+    mysql: { host: '', port: '3306', database: '', user: '', password: '' }
   })
+  const syncForm = syncForms[databaseType]
+  const setSyncForm = (update: (form: typeof syncForm) => typeof syncForm) => {
+    setSyncForms(forms => ({ ...forms, [databaseType]: update(forms[databaseType]) }))
+  }
   const [syncKeyInput, setSyncKeyInput] = useState('')
   const [generatedSyncKey, setGeneratedSyncKey] = useState<string | null>(null)
   const [syncKeyMasked, setSyncKeyMasked] = useState(false)
@@ -295,30 +302,27 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   // 云同步状态：初始拉取一次，后续跟随主进程状态广播；连接参数只读安全视图（不含密码）
   useEffect(() => {
     let mounted = true
-    window.api.cloudSync.getState().then((state) => {
-      if (mounted) setSyncState(state)
-    })
-    window.api.cloudSync.getConnection().then((connection) => {
-      if (mounted && connection) {
-        setSyncForm({
-          host: connection.host,
-          port: String(connection.port),
-          database: connection.database,
-          user: connection.user,
-          password: ''
-        })
-      }
-    })
-    const refreshGitHub = () => {
-      void window.api.cloudSync.github({ action: 'state' }).then(({ view }) => {
-        if (mounted) setGithub(view)
+    let revision = 0
+    for (const type of ['postgresql', 'mysql'] as const) {
+      void window.api.cloudSync.getConnection(type).then(connection => {
+        if (!mounted || !connection) return
+        setSyncForms(forms => ({ ...forms, [type]: { ...connection, port: String(connection.port), password: '' } }))
       }).catch(() => undefined)
     }
-    refreshGitHub()
-    const off = window.api.cloudSync.onStateChanged(state => {
-      setSyncState(state)
-      refreshGitHub()
-    })
+    const refreshSync = () => {
+      const currentRevision = ++revision
+      void Promise.all([
+        window.api.cloudSync.getState('postgresql'),
+        window.api.cloudSync.getState('mysql'),
+        window.api.cloudSync.github({ action: 'state' })
+      ]).then(([postgresql, mysql, { view }]) => {
+        if (!mounted || currentRevision !== revision) return
+        setDatabaseStates({ postgresql, mysql })
+        setGithub(view)
+      }).catch(() => undefined)
+    }
+    refreshSync()
+    const off = window.api.cloudSync.onStateChanged(refreshSync)
     return () => {
       mounted = false
       off()
@@ -531,6 +535,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   }
 
   const syncConnectionInput = (): CloudSyncConnectionInput => ({
+    type: databaseType,
     host: syncForm.host,
     port: Number(syncForm.port),
     database: syncForm.database,
@@ -572,7 +577,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     setRegenKeyAsk(false)
     setSyncBusy(true)
     try {
-      const result = await window.api.cloudSync.generateKey()
+      const result = await window.api.cloudSync.generateKey(databaseType)
       setGeneratedSyncKey(result.key)
       setSyncKeyCopied(false)
       setSyncKeyInput('')
@@ -590,7 +595,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     if (syncBusy || !generatedSyncKey) return
     setSyncBusy(true)
     try {
-      const copied = await window.api.cloudSync.copyGeneratedKey()
+      const copied = await window.api.cloudSync.copyGeneratedKey(databaseType)
       if (copied) {
         setGeneratedSyncKey(null)
         setSyncKeyInput('')
@@ -607,7 +612,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
 
   const submitSyncKey = () =>
     runSyncAction(async () => {
-      const error = await window.api.cloudSync.setKey(syncKeyInput)
+      const error = await window.api.cloudSync.setKey(syncKeyInput, databaseType)
       if (!error) {
         setSyncKeyInput('')
         setSyncKeyMasked(true)
@@ -636,13 +641,13 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
         : t('settings.syncGenerateKey')
   const toggleSyncEnabled = (enabled: boolean) =>
     runSyncAction(
-      () => window.api.cloudSync.setEnabled(enabled),
+      () => window.api.cloudSync.setEnabled(enabled, databaseType),
       enabled ? 'settings.syncEnabled' : 'settings.syncDisabled'
     )
 
   const clearRemote = async () => {
     setClearRemoteAsk(false)
-    await runSyncAction(window.api.cloudSync.clearRemote, 'settings.syncCleared')
+    await runSyncAction(() => window.api.cloudSync.clearRemote(databaseType), 'settings.syncCleared')
   }
 
   const syncStatusText = (): string => {
@@ -666,12 +671,12 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     return t('settings.syncNever')
   }
 
-  const databaseActive = github?.active === 'database'
-  const backendBusy = syncBusy || githubBusy || Boolean(syncState?.syncing || github?.state.syncing)
+  const databaseActive = github?.active === 'database' && (github.activeDatabase ?? 'postgresql') === databaseType
+  const backendBusy = syncBusy || githubBusy || Boolean(databaseStates.postgresql?.syncing || databaseStates.mysql?.syncing || github?.state.syncing)
   const applyDatabase = async () => {
     setDatabaseApplyAsk(false)
     await runSyncAction(async () => {
-      const result = await window.api.cloudSync.github({ action: 'activate-database' })
+      const result = await window.api.cloudSync.github({ action: 'activate-database', type: databaseType })
       setGithub(result.view)
       return result.error ?? null
     })
@@ -1152,20 +1157,14 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
 
           <TabsContent value="sync" className="sync-settings">
             <Tabs value={syncBackend} onValueChange={value => setSyncBackend(value as CloudSyncBackend)}>
-              <div className="settings-sync-method-row">
               <TabsList className="settings-sync-method" aria-label={syncLabel('同步方式', 'Sync method')}>
                 <TabsTrigger value="github">GitHub</TabsTrigger>
                 <TabsTrigger value="database">{syncLabel('数据库', 'Database')}</TabsTrigger>
               </TabsList>
-              {github?.active && <p className="settings-control-description">
-                {syncLabel('当前同步方式', 'Current sync method')} · {github.active === 'github' ? 'GitHub' : 'PostgreSQL'}
-              </p>}
-              </div>
               <TabsContent value="github">
                 <GitHubSyncSettings view={github} refresh={setGithub} busy={backendBusy} setBusy={setGithubBusy} />
               </TabsContent>
               <TabsContent value="database">
-                <div className="settings-sync-database-type">PostgreSQL</div>
             <SettingsSection
               title={t('settings.syncConnection')}
               description={t('settings.syncConnectionHint')}
@@ -1173,11 +1172,28 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               <div className="flex max-w-[560px] flex-col gap-3">
                 <div className="settings-form-grid">
                   <div className="settings-form-wide">
+                    <Label htmlFor="sync-database-type">{syncLabel('数据库类型', 'Database type')}</Label>
+                    <SettingSelect
+                      id="sync-database-type"
+                      value={databaseType}
+                      options={[{ value: 'postgresql', label: 'PostgreSQL' }, { value: 'mysql', label: 'MySQL' }]}
+                      disabled={backendBusy}
+                      onChange={value => {
+                        if (value !== 'postgresql' && value !== 'mysql') return
+                        setGeneratedSyncKey(null)
+                        setSyncKeyInput('')
+                        setSyncKeyMasked(false)
+                        setSyncKeyCopied(false)
+                        setDatabaseType(value)
+                      }}
+                    />
+                  </div>
+                  <div className="settings-form-wide">
                     <Label htmlFor="sync-host">{t('settings.syncHost')}</Label>
                     <Input
                       id="sync-host"
                       value={syncForm.host}
-                      placeholder="db.xxxx.supabase.co"
+                      placeholder={databaseType === 'mysql' ? undefined : 'db.xxxx.supabase.co'}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('host', event.currentTarget.value)}
                     />
@@ -1197,7 +1213,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-database"
                       value={syncForm.database}
-                      placeholder="postgres"
+                      placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('database', event.currentTarget.value)}
                     />
@@ -1207,7 +1223,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-user"
                       value={syncForm.user}
-                      placeholder="postgres"
+                      placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('user', event.currentTarget.value)}
                     />
@@ -1324,11 +1340,11 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                       if (!databaseActive) { setDatabaseApplyAsk(true); return }
                       if (!syncState?.enabled) { void toggleSyncEnabled(true); return }
                       void runSyncAction(async () => {
-                      const before = await window.api.cloudSync.getState()
+                      const before = await window.api.cloudSync.getState(databaseType)
                       if (!before.enabled || before.syncing) return null
-                      const error = await window.api.cloudSync.syncNow()
+                      const error = await window.api.cloudSync.syncNow(databaseType)
                       if (!error) {
-                        const after = await window.api.cloudSync.getState()
+                        const after = await window.api.cloudSync.getState(databaseType)
                         if ((after.lastSyncAt ?? 0) > (before.lastSyncAt ?? 0)) {
                           toast.success(t('settings.syncCompleted'))
                         }
@@ -1360,7 +1376,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               title={t('settings.syncClearConfirmTitle')} description={t('settings.syncClearConfirmDesc')}
               action={t('settings.syncClearConfirm')} busy={syncBusy} onConfirm={() => void clearRemote()} />
             <SettingsConfirmation open={databaseApplyAsk} onOpenChange={setDatabaseApplyAsk}
-              title={syncLabel('应用数据库同步', 'Use database sync')}
+              title={syncLabel(`应用 ${databaseName} 同步`, `Use ${databaseName} sync`)}
               description={syncLabel('确认后将停止原同步方式，并与数据库中的记录合并。同一条记录发生冲突时可能采用远端版本。', 'This stops the current sync method and merges records with the database. Conflicting records may keep the remote version.')}
               action={syncLabel('应用并同步', 'Apply and sync')} destructive={false} busy={backendBusy} onConfirm={() => void applyDatabase()} />
               </TabsContent>

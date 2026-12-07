@@ -286,7 +286,10 @@ export interface UpdateStatus {
 }
 
 /** 云同步连接参数（渲染端输入；password 为空表示沿用已保存的密码） */
+export type CloudSyncDatabaseType = 'postgresql' | 'mysql'
+
 export interface CloudSyncConnectionInput {
+  type?: CloudSyncDatabaseType
   host: string
   port: number
   database: string
@@ -307,13 +310,15 @@ export type CloudSyncBackend = 'github' | 'database'
 
 export interface GitHubSyncView {
   active: CloudSyncBackend | null
+  activeDatabase?: CloudSyncDatabaseType
   connection: { owner: string; repository: string } | null
   state: CloudSyncState
   needsKey: boolean | null
 }
 
 export type GitHubSyncAction =
-  | { action: 'state' | 'start' | 'stop' | 'clear' | 'rotate' | 'copy' | 'discard' | 'activate-database' }
+  | { action: 'state' | 'start' | 'stop' | 'clear' | 'rotate' | 'copy' | 'discard' }
+  | { action: 'activate-database'; type?: CloudSyncDatabaseType }
   | { action: 'test'; owner: string; repository: string; token: string }
   | { action: 'import'; key: string }
 
@@ -627,25 +632,25 @@ export interface RendererApi {
   cloudSync: {
     github: (action: GitHubSyncAction) => Promise<GitHubSyncResponse>
     /** 当前云同步状态快照 */
-    getState: () => Promise<CloudSyncState>
+    getState: (type?: CloudSyncDatabaseType) => Promise<CloudSyncState>
     /** 已保存的连接参数（不含密码）；未配置返回 null */
-    getConnection: () => Promise<CloudSyncConnectionView | null>
+    getConnection: (type?: CloudSyncDatabaseType) => Promise<CloudSyncConnectionView | null>
     /** 保存连接参数；返回 null 成功，否则错误信息。password 为空沿用已保存密码 */
     saveConnection: (input: CloudSyncConnectionInput) => Promise<string | null>
     /** 用给定参数试连并初始化表结构；不落盘，返回 null 成功 */
     testConnection: (input: CloudSyncConnectionInput) => Promise<string | null>
     /** 生成新的 24 位随机同步密钥并持久化；已启用时会清空云端并全量重写 */
-    generateKey: () => Promise<CloudSyncGenerateKeyResult>
+    generateKey: (type?: CloudSyncDatabaseType) => Promise<CloudSyncGenerateKeyResult>
     /** 用户主动复制刚生成的同步密钥；成功后同一密钥不可再次复制 */
-    copyGeneratedKey: () => Promise<boolean>
+    copyGeneratedKey: (type?: CloudSyncDatabaseType) => Promise<boolean>
     /** 填入其他设备已在使用的同步密钥；云端有数据时先校验可解密 */
-    setKey: (key: string) => Promise<string | null>
+    setKey: (key: string, type?: CloudSyncDatabaseType) => Promise<string | null>
     /** 启用 / 停用云同步；启用时立即执行一次同步 */
-    setEnabled: (enabled: boolean) => Promise<string | null>
+    setEnabled: (enabled: boolean, type?: CloudSyncDatabaseType) => Promise<string | null>
     /** 立即同步；返回 null 成功，否则错误信息 */
-    syncNow: () => Promise<string | null>
+    syncNow: (type?: CloudSyncDatabaseType) => Promise<string | null>
     /** 清空云端全部同步记录（保留表结构） */
-    clearRemote: () => Promise<string | null>
+    clearRemote: (type?: CloudSyncDatabaseType) => Promise<string | null>
     /** 订阅云同步状态变更，返回取消订阅函数 */
     onStateChanged: (cb: (state: CloudSyncState) => void) => () => void
     /** 订阅同步应用本地变更事件（重新加载主机与凭证列表） */
