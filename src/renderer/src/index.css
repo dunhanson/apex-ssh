@@ -5,63 +5,66 @@
 
 /*
  * 设计令牌：取自项目设计稿的 Design Notes。
- * 纯黑终端与 shadcn 深色界面并存；JetBrains Mono 用于终端与 mono 标注，Inter 用于正文和按钮。
+ * 浅色与深色共用同一套界面令牌；JetBrains Mono 用于终端与 mono 标注，Inter 用于正文和按钮。
  */
 @theme {
+  --color-interaction: light-dark(#000000, #ffffff);
+
   /* 背景层级 */
-  --color-ink: #000000; /* 终端 / 主区域底色 */
-  --color-panel: #050505; /* 侧栏 / 标签栏 */
-  --color-page: #09090b; /* 设置页 / 产品界面 */
-  --color-surface: #171719; /* 输入框 / 次级表面 */
-  --color-raised: #0a0a0b; /* 弹窗 / toast */
-  --color-elevated: #171719; /* 搜索框 / 悬浮表面 */
+  --color-ink: light-dark(#f7f7f8, #000000); /* 终端 / 主区域底色 */
+  --color-panel: light-dark(#f1f1f3, #050505); /* 侧栏 / 标签栏 */
+  --color-page: light-dark(#fafafa, #09090b); /* 设置页 / 产品界面 */
+  --color-surface: light-dark(#ffffff, #171719); /* 输入框 / 次级表面 */
+  --color-raised: light-dark(#ffffff, #0a0a0b); /* 弹窗 / toast */
+  --color-elevated: light-dark(#f4f4f5, #171719); /* 搜索框 / 悬浮表面 */
 
   /* 描边 */
-  --color-line: #2a2a2e;
-  --color-line-strong: rgba(255, 255, 255, 0.16);
+  --color-line: light-dark(#d9d9de, #2a2a2e);
+  --color-line-strong: light-dark(rgba(0, 0, 0, 0.22), rgba(255, 255, 255, 0.16));
 
   /* 文字灰阶 */
-  --color-fg: #ffffff;
-  --color-body: #cccccc;
-  --color-dim: #888888;
-  --color-faint: #555555;
-  --color-ghost: #333333;
+  --color-fg: light-dark(#18181b, #ffffff);
+  --color-body: light-dark(#38383e, #cccccc);
+  --color-dim: light-dark(#55555e, #888888);
+  --color-faint: light-dark(#62626d, #555555);
+  --color-ghost: light-dark(#767680, #333333);
 
   /* 设置工作区信息层级 */
-  --color-settings-page: #fafafa;
-  --color-settings-heading: #fafafa;
-  --color-settings-label: #fafafa;
-  --color-settings-description: #a1a1aa;
-  --color-settings-meta: #666666;
-  --color-settings-navigation: #a1a1aa;
-  --color-settings-action: #8a8a8a;
-  --color-settings-emphasis: #d6a75c;
-  --color-settings-surface: #27272a;
-  --color-settings-control: #27272a;
-  --color-settings-background: #18181b;
-  --color-settings-control-focus: rgba(255, 255, 255, 0.32);
+  --color-settings-page: light-dark(#18181b, #fafafa);
+  --color-settings-heading: light-dark(#18181b, #fafafa);
+  --color-settings-label: light-dark(#27272a, #fafafa);
+  --color-settings-description: light-dark(#52525b, #a1a1aa);
+  --color-settings-meta: light-dark(#62626d, #666666);
+  --color-settings-navigation: light-dark(#52525b, #a1a1aa);
+  --color-settings-action: light-dark(#52525b, #8a8a8a);
+  --color-settings-emphasis: light-dark(#ad7519, #d6a75c);
+  --color-settings-surface: light-dark(#e9e9ed, #27272a);
+  --color-settings-control: light-dark(#e7e7eb, #27272a);
+  --color-settings-background: light-dark(#ffffff, #18181b);
+  --color-settings-control-focus: light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.32));
 
   /* 状态色 */
-  --color-ok: #4ade80;
-  --color-warn: #f59e0b;
-  --color-danger: #ef4444;
+  --color-ok: light-dark(#157e43, #4ade80);
+  --color-transfer-download: light-dark(#1d63a8, #60a5fa);
+  --color-warn: light-dark(#966009, #f59e0b);
+  --color-danger: light-dark(#b91c1c, #ef4444);
   --color-settings-danger: #dc2626;
   --color-settings-danger-hover: #b91c1c;
   --color-settings-danger-foreground: #fafafa;
-  --color-primary: #e5e5e5;
-  --color-primary-hover: #d4d4d4;
-  --color-primary-foreground: #111113;
-  --color-accent: #202023;
-  --color-ring: rgba(250, 250, 250, 0.28);
+  --color-primary: light-dark(#27272a, #e5e5e5);
+  --color-primary-hover: light-dark(#3f3f46, #d4d4d4);
+  --color-primary-foreground: light-dark(#ffffff, #111113);
+  --color-accent: light-dark(#e4e4e8, #202023);
+  --color-ring: light-dark(rgba(0, 0, 0, 0.32), rgba(250, 250, 250, 0.28));
 
   /* 数据可视化（T-005 主机资源监控），按 dataviz skill 默认深色分类调色板校验通过 */
-  --color-viz-cpu: #3987e5;
-  --color-viz-memory: #199e70;
-  --color-viz-disk: #c98500;
-  --color-viz-rx: #d95926;
-  --color-viz-tx: #d55181;
-  --color-viz-surface: #080808;
-  --color-viz-grid: rgba(255, 255, 255, 0.06);
+  --color-viz-cpu: light-dark(#2164b7, #3987e5);
+  --color-viz-memory: light-dark(#137553, #199e70);
+  --color-viz-disk: light-dark(#8c5e00, #c98500);
+  --color-viz-rx: light-dark(#a43e15, #d95926);
+  --color-viz-tx: light-dark(#a3325a, #d55181);
+  --color-viz-surface: light-dark(#fafafa, #080808);
+  --color-viz-grid: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06));
 
   --font-sans: 'Inter Variable', 'Noto Sans SC Variable', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'Noto Sans SC Variable', Consolas, monospace;
@@ -72,6 +75,14 @@
   --radius-md: 6px;
   --radius-lg: 6px;
 }
+
+:root { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; }
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 html,
 body,
@@ -95,7 +106,7 @@ body {
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1c1c1c;
+  background: light-dark(#c5c5cd, #1c1c1c);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-track {
@@ -116,7 +127,8 @@ body {
 .xterm {
   height: 100%;
 }
-.xterm-viewport {
+.xterm .xterm-viewport {
+  background-color: var(--color-ink);
   scrollbar-width: none !important;
 }
 .xterm-viewport::-webkit-scrollbar {
@@ -142,7 +154,7 @@ body {
   border: none;
   outline: none;
   cursor: pointer;
-  color: #444;
+  color: light-dark(#62626d, #444);
   padding: 4px 6px;
   border-radius: 2px;
   transition:
@@ -150,8 +162,44 @@ body {
     background 0.1s;
 }
 .icon-btn:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.05);
+  color: var(--color-fg);
+  background: color-mix(in srgb, var(--color-interaction) 5%, transparent);
+}
+
+/* 双栏按窗格宽度调整路径与操作区。 */
+.sftp-split-pane { container-type: inline-size; }
+.sftp-split-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 3px 10px;
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-interaction) 6%, transparent);
+}
+.sftp-split-navigation, .sftp-split-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sftp-split-navigation { flex: 1; min-width: 0; }
+.sftp-split-tool { color: var(--color-dim); }
+.sftp-split-tool[aria-expanded='true'] { color: var(--color-fg); background: var(--color-elevated); }
+.sftp-split-tool:focus-visible { outline: 2px solid var(--color-dim); outline-offset: -2px; }
+.sftp-split-tool:disabled { opacity: 0.5; cursor: default; }
+.sftp-menu-item {
+  padding: 7px 12px;
+  font: 12px var(--font-mono);
+  color: var(--color-dim);
+  cursor: pointer;
+  outline: none;
+}
+.sftp-menu-item[data-highlighted] { color: var(--color-fg); background: var(--color-elevated); }
+@container (max-width: 300px) {
+  .sftp-split-toolbar { align-items: stretch; flex-direction: column; }
+}
+@container (max-width: 240px) {
+  .sftp-entry-size, .sftp-entry-time { display: none; }
 }
 
 /* 标签栏与启动器的紧凑工具按钮。 */
@@ -164,7 +212,7 @@ body {
   justify-content: center;
   border: 0;
   background: transparent;
-  color: #5a5a5a;
+  color: light-dark(#55555e, #5a5a5a);
   cursor: pointer;
   outline: none;
   transition:
@@ -172,20 +220,20 @@ body {
     background 0.12s;
 }
 .tab-tool:hover {
-  color: #f0f0f0;
-  background: rgba(255, 255, 255, 0.05);
+  color: light-dark(#18181b, #f0f0f0);
+  background: color-mix(in srgb, var(--color-interaction) 5%, transparent);
 }
 .tab-tool:focus-visible {
-  color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  color: var(--color-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-interaction) 22%, transparent);
 }
 /* 首页连接启动器：局部令牌避免影响终端和其他页面。 */
 .connection-launcher {
-  --launcher-text: #fafafa;
-  --launcher-muted: #a1a1aa;
-  --launcher-faint: #71717a;
-  --launcher-border: #27272a;
-  --launcher-surface: #18181b;
+  --launcher-text: light-dark(#18181b, #fafafa);
+  --launcher-muted: light-dark(#52525b, #a1a1aa);
+  --launcher-faint: light-dark(#62626d, #71717a);
+  --launcher-border: light-dark(#dedee4, #27272a);
+  --launcher-surface: light-dark(#f4f4f5, #18181b);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -214,10 +262,10 @@ body {
 }
 .launcher-search {
   height: 42px; display: flex; align-items: center; margin-top: 8px;
-  padding: 1px; border: 1px solid #52525b; border-radius: 6px;
-  background: var(--launcher-surface); box-shadow: 0 0 0 1px #d4d4d8;
+  padding: 1px; border: 1px solid light-dark(#85858e, #52525b); border-radius: 6px;
+  background: var(--launcher-surface); box-shadow: 0 0 0 1px light-dark(#64646e, #d4d4d8);
 }
-.launcher-search:focus-within { border-color: #d4d4d8; }
+.launcher-search:focus-within { border-color: light-dark(#64646e, #d4d4d8); }
 .launcher-search .launcher-protocol {
   width: auto; height: 100%; align-self: stretch; flex-shrink: 0;
   gap: 6px; padding: 0 12px; border: 0; border-right: 1px solid var(--launcher-border);
@@ -242,8 +290,8 @@ body {
   color: var(--launcher-text); cursor: pointer; outline: none; transition: background .1s;
 }
 .launcher-host:hover { background: var(--launcher-surface); }
-.launcher-host .dot { width: 6px; height: 6px; background: #52525b; }
-.launcher-host .dot.on { background: #22c55e; box-shadow: 0 0 0 2px rgba(34,197,94,.12); }
+.launcher-host .dot { width: 6px; height: 6px; background: light-dark(#85858e, #52525b); }
+.launcher-host .dot.on { background: light-dark(#157e43, #22c55e); box-shadow: 0 0 0 2px rgba(34,197,94,.12); }
 .launcher-host-label { flex: 1; min-width: 0; text-align: left; font: 14px/20px var(--font-mono); }
 .launcher-host-address { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--launcher-faint); font: 12px/16px var(--font-mono); }
@@ -261,17 +309,17 @@ body {
   border-radius: 50%;
   flex-shrink: 0;
   display: inline-block;
-  background: #333;
+  background: light-dark(#767680, #333);
 }
 .dot.on {
-  background: #4ade80;
+  background: var(--color-ok);
   box-shadow: 0 0 5px rgba(74, 222, 128, 0.53);
 }
 .dot.ing {
-  background: #f59e0b;
+  background: var(--color-warn);
 }
 .dot.err {
-  background: #ef4444;
+  background: var(--color-danger);
 }
 
 /* frameless 窗口：可拖拽区域与交互元素的排除 */
@@ -305,9 +353,9 @@ button:disabled {
   width: 100%;
   min-height: 32px;
   padding: 8px 10px;
-  border: 1px solid #303030;
+  border: 1px solid light-dark(#d9d9de, #303030);
   border-radius: 8px;
-  background: #181818;
+  background: light-dark(#f4f4f5, #181818);
   color: var(--color-settings-page);
   font: 12px/16px var(--font-sans);
   box-shadow: 0 4px 4px rgb(0 0 0 / 24%);
@@ -524,18 +572,18 @@ button:disabled {
 }
 .settings-workspace-content [data-slot='button'][data-variant='ghost']:not(:disabled):hover {
   border-color: var(--color-settings-control-focus);
-  background: rgba(255, 255, 255, 0.035);
+  background: color-mix(in srgb, var(--color-interaction) 3.5%, transparent);
   color: var(--color-fg);
 }
 .settings-navigation [data-slot='tabs-trigger'] {
   color: var(--color-settings-navigation);
 }
 .settings-navigation [data-slot='tabs-trigger']:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--color-interaction) 4%, transparent);
   color: var(--color-settings-heading);
 }
 .settings-navigation [data-slot='tabs-trigger'][data-state='active'] {
-  background: rgba(255, 255, 255, 0.09);
+  background: color-mix(in srgb, var(--color-interaction) 9%, transparent);
   color: var(--color-fg);
 }
 .settings-form-grid {
@@ -694,7 +742,7 @@ button:disabled {
 .settings-update-progress { height: 4px; background: var(--color-settings-control); margin-bottom: 16px; overflow: hidden; border-radius: 2px; }
 .settings-update-progress > div { height: 100%; background: var(--color-settings-label); }
 .settings-workspace-content .settings-about .settings-update-actions > [data-slot='button'] { min-width: 100px; width: auto; height: 37.333px; padding: 0 16px; font-size: 14px; line-height: 20px; border-radius: 6px; gap: 8px; }
-.settings-workspace-content .settings-about .settings-update-actions > [data-slot='button'] svg { width: 16px; height: 16px; }
+.settings-workspace-content .settings-about .settings-update-actions > [data-slot='button'] > [data-icon='inline-start'] { width: 16px; height: 16px; }
 .settings-backup-dialog { background: var(--color-settings-background); color: var(--color-settings-label); max-height: calc(100dvh - 32px); overflow-y: auto; }
 .settings-backup-dialog > div:first-child { padding: 20px; min-height: 60px; }
 .settings-backup-dialog > div:nth-child(2) { padding: 20px; min-height: 294px; }
@@ -971,7 +1019,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   flex: 1;
   position: relative;
   border-radius: 2px;
-  background: #52525b;
+  background: light-dark(#85858e, #52525b);
 }
 @container (max-width: 520px) {
   .settings-scroll-inner {
@@ -981,10 +1029,10 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
 
 /* 同步页的尺寸来自当前原型与 Figma 同步状态稿，避免继承旧版通栏表单。 */
 .sync-settings {
-  --sync-muted: #94949c;
-  --sync-input: #1f1f21;
-  --sync-border: #333338;
-  --sync-label: #ababb0;
+  --sync-muted: light-dark(#52525b, #94949c);
+  --sync-input: light-dark(#ffffff, #1f1f21);
+  --sync-border: light-dark(#d9d9de, #333338);
+  --sync-label: light-dark(#3f3f46, #ababb0);
 }
 .sync-settings .settings-section {
   gap: 12px;
@@ -1023,7 +1071,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   border: 1px solid var(--sync-border);
   border-radius: 4px;
   background: var(--sync-input);
-  color: #e5e5e8;
+  color: light-dark(#27272a, #e5e5e8);
   font-size: 12px;
   box-shadow: none;
 }
@@ -1035,7 +1083,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   padding: 0 10px;
   border-radius: 4px;
   background: var(--color-settings-surface);
-  color: #b8b8bf;
+  color: light-dark(#52525b, #b8b8bf);
   font-size: 11px;
 }
 .sync-settings .settings-sync-key-row {
@@ -1090,7 +1138,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
 .sync-enable-row .settings-control-title {
   font-size: 13px;
   line-height: 20px;
-  color: #f0f0f2;
+  color: light-dark(#18181b, #f0f0f2);
 }
 .sync-enable-row .settings-control-description {
   font-size: 11px;
@@ -1111,7 +1159,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   padding: 12px;
   border-radius: 4px;
   background: var(--color-settings-surface);
-  color: #f0f0f2;
+  color: light-dark(#18181b, #f0f0f2);
 }
 .sync-status-card > strong {
   display: flex;
@@ -1124,34 +1172,6 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
 .sync-status-card svg {
   width: 16px;
   height: 16px;
-}
-.sync-status-time {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 14px;
-}
-.sync-status-card small {
-  color: var(--sync-muted);
-  font-size: 11px;
-  line-height: 16px;
-}
-.sync-status-card span,
-.sync-status-card b {
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 400;
-}
-.sync-status-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 8px;
-}
-.sync-status-grid > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .sync-settings .settings-section:last-of-type .settings-backup-actions > [data-slot='button'] {
   height: 32px;
@@ -1188,7 +1208,7 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   }
 }
 
-/* 窗口控制三键（原型样式：40px 宽、#666 图标、hover 白底 8%，关闭键 hover #c42b1c） */
+/* 窗口控制三键 */
 .win-btn {
   width: 40px;
   display: flex;
@@ -1198,16 +1218,31 @@ html[data-compact='true'] .icon-btn { padding: 3px; }
   border: none;
   outline: none;
   cursor: pointer;
-  color: #666;
+  color: light-dark(#52525b, #666);
   transition:
     background 0.1s,
     color 0.1s;
 }
 .win-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
+  background: color-mix(in srgb, var(--color-interaction) 8%, transparent);
+  color: var(--color-fg);
 }
 .win-btn.win-close:hover {
   background: #c42b1c;
   color: #fff;
+}
+
+.settings-sync-method {
+  width: min(192px, 100%);
+  margin-bottom: 16px;
+}
+
+.settings-sync-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sync-status-card > strong svg {
+  flex-shrink: 0;
 }

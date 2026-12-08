@@ -25,6 +25,10 @@ async function checkSwitch(control) {
 
 async function main() {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'apex-settings-restored-'))
+  await fs.writeFile(path.join(userData, 'apex-cloud-sync.json'), JSON.stringify({
+    connection: { host: 'fixture.invalid', port: 5432, database: 'fixture', user: 'fixture' },
+    enabled: false, shadow: {}
+  }))
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   const launch = () => electron.launch({
@@ -63,6 +67,7 @@ async function main() {
           }
         }
         if (name === '同步') {
+          await page.getByRole('tab', { name: '数据库', exact: true }).click()
           // 仅注入隔离窗口的展示状态，不启用真实云端同步。
           for (const enabled of [true, false]) {
             await app.evaluate(({ BrowserWindow }, enabled) => {
@@ -151,6 +156,7 @@ async function main() {
       await shot('about-' + state)
     }
     await page.getByRole('tab', { name: '同步', exact: true }).click()
+    await page.getByRole('tab', { name: '数据库', exact: true }).click()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('cloud-sync:state-changed', {
       configured: true, enabled: true, hasKey: true, syncing: false, syncedHostCount: 0
     }))

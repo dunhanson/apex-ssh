@@ -17,7 +17,7 @@ function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         'flex h-9 w-full items-center justify-between gap-2 rounded-sm border border-line bg-surface px-2.5 font-sans text-[12.5px] text-fg outline-none',
-        'transition-[border-color,box-shadow] duration-100 data-[placeholder]:text-faint focus-visible:border-white/25 focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+        'transition-[border-color,box-shadow] duration-100 data-[placeholder]:text-faint focus-visible:border-interaction/25 focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
         '[&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0',
         className
       )}

@@ -18,7 +18,6 @@ import {
   PlugZap,
   RefreshCw,
   Rocket,
-  Save,
   SquareTerminal,
   Trash2,
   Upload,
@@ -30,6 +29,10 @@ import { ScrollArea } from 'radix-ui'
 import type {
   AppSettings,
   CloudSyncConnectionInput,
+  CloudSyncConnectionView,
+  CloudSyncBackend,
+  CloudSyncDatabaseType,
+  GitHubSyncView,
   CloudSyncState,
   EncryptedBackupStats,
   UpdateStatus
@@ -51,6 +54,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
+import { GitHubSyncSettings } from '@/components/GitHubSyncSettings'
 import { SettingsConfirmation } from '@/components/SettingsConfirmation'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
@@ -65,6 +69,7 @@ import {
 import { useSettings, setSettings } from '@/lib/settings'
 import { generateBackupPassword } from '@/lib/backup-password'
 import { cn } from '@/lib/utils'
+import { readConnectionDraft, saveConnectionDraft } from '@/lib/sync-connection-draft'
 
 interface SettingsWorkspaceProps {
   onHostsImported: () => Promise<void>
@@ -75,11 +80,13 @@ interface SettingsWorkspaceProps {
 function SettingToggle({
   checked,
   emphasized = false,
+  disabled = false,
   label,
   onChange
 }: {
   checked: boolean
   emphasized?: boolean
+  disabled?: boolean
   label: string
   onChange: (checked: boolean) => void
 }) {
@@ -87,6 +94,7 @@ function SettingToggle({
     <Switch
       checked={checked}
       emphasized={emphasized}
+      disabled={disabled}
       aria-label={label}
       onCheckedChange={onChange}
     />
@@ -160,15 +168,17 @@ function SettingSelect({
   id,
   value,
   options,
-  onChange
+  onChange,
+  disabled
 }: {
   id: string
   value: string
+  disabled?: boolean
   options: Array<{ value: string; label: string }>
   onChange: (value: string) => void
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger id={id}>
         <SelectValue />
       </SelectTrigger>
@@ -219,7 +229,7 @@ interface SettingsCategoryItem {
 }
 
 export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsWorkspaceProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const settings = useSettings()
   const [category, setCategory] = useState<SettingsCategory>('terminal')
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
@@ -238,14 +248,34 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   }, [backupCopied])
   const [importPreview, setImportPreview] = useState<EncryptedBackupStats | null>(null)
   const [importStrategy, setImportStrategy] = useState<'merge' | 'replace'>('merge')
-  const [syncState, setSyncState] = useState<CloudSyncState | null>(null)
-  const [syncForm, setSyncForm] = useState({
-    host: '',
-    port: '5432',
-    database: '',
-    user: '',
-    password: ''
-  })
+  const [databaseType, setDatabaseType] = useState<CloudSyncDatabaseType>('postgresql')
+  const [databaseStates, setDatabaseStates] = useState<Partial<Record<CloudSyncDatabaseType, CloudSyncState>>>({})
+  const syncState = databaseStates[databaseType]
+  const databaseName = databaseType === 'mysql' ? 'MySQL' : 'PostgreSQL'
+  const syncLabel = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en
+  const [syncBackend, setSyncBackend] = useState<CloudSyncBackend>('github')
+  const [github, setGithub] = useState<GitHubSyncView | null>(null)
+  const [githubBusy, setGithubBusy] = useState(false)
+  const [databaseApplyAsk, setDatabaseApplyAsk] = useState(false)
+  const [databaseDrafts, setDatabaseDrafts] = useState(() => ({
+    postgresql: readConnectionDraft('postgresql'),
+    mysql: readConnectionDraft('mysql')
+  }))
+  const [databaseConnections, setDatabaseConnections] = useState<Partial<Record<CloudSyncDatabaseType, CloudSyncConnectionView | null>>>({})
+  const [databasePassword, setDatabasePassword] = useState('')
+  const [databaseFeedback, setDatabaseFeedback] = useState('')
+  const [clearConnectionAsk, setClearConnectionAsk] = useState(false)
+  const savedConnection = databaseConnections[databaseType]
+  const syncForm = databaseDrafts[databaseType] ?? (savedConnection
+    ? { ...savedConnection, port: String(savedConnection.port) }
+    : { host: '', port: databaseType === 'mysql' ? '3306' : '5432', database: '', user: '' })
+  const sameDatabase = Boolean(savedConnection && syncForm.host.trim() === savedConnection.host &&
+    Number(syncForm.port) === savedConnection.port && syncForm.database.trim() === savedConnection.database &&
+    syncForm.user.trim() === savedConnection.user)
+  const databaseEdited = !sameDatabase || Boolean(databasePassword)
+  const hasDatabaseConnection = Boolean(savedConnection || databaseDrafts[databaseType] || databasePassword)
+  const canTestDatabase = savedConnection !== undefined && Boolean(syncForm.host.trim() && syncForm.database.trim() &&
+    syncForm.user.trim() && Number(syncForm.port) && (databasePassword || sameDatabase))
   const [syncKeyInput, setSyncKeyInput] = useState('')
   const [generatedSyncKey, setGeneratedSyncKey] = useState<string | null>(null)
   const [syncKeyMasked, setSyncKeyMasked] = useState(false)
@@ -256,6 +286,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
       setGeneratedSyncKey(null)
       setSyncKeyInput('')
       setSyncKeyCopied(false)
+      setDatabasePassword('')
+      setDatabaseFeedback('')
     }
   }, [category])
   const [regenKeyAsk, setRegenKeyAsk] = useState(false)
@@ -284,21 +316,24 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   // 云同步状态：初始拉取一次，后续跟随主进程状态广播；连接参数只读安全视图（不含密码）
   useEffect(() => {
     let mounted = true
-    window.api.cloudSync.getState().then((state) => {
-      if (mounted) setSyncState(state)
-    })
-    window.api.cloudSync.getConnection().then((connection) => {
-      if (mounted && connection) {
-        setSyncForm({
-          host: connection.host,
-          port: String(connection.port),
-          database: connection.database,
-          user: connection.user,
-          password: ''
-        })
-      }
-    })
-    const off = window.api.cloudSync.onStateChanged(setSyncState)
+    let revision = 0
+    const refreshSync = () => {
+      const currentRevision = ++revision
+      void Promise.all([
+        window.api.cloudSync.getState('postgresql'),
+        window.api.cloudSync.getState('mysql'),
+        window.api.cloudSync.github({ action: 'state' }),
+        window.api.cloudSync.getConnection('postgresql'),
+        window.api.cloudSync.getConnection('mysql')
+      ]).then(([postgresql, mysql, { view }, pgConnection, mysqlConnection]) => {
+        if (!mounted || currentRevision !== revision) return
+        setDatabaseStates({ postgresql, mysql })
+        setDatabaseConnections({ postgresql: pgConnection, mysql: mysqlConnection })
+        setGithub(view)
+      }).catch(() => undefined)
+    }
+    refreshSync()
+    const off = window.api.cloudSync.onStateChanged(refreshSync)
     return () => {
       mounted = false
       off()
@@ -355,7 +390,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     {
       id: 'sync',
       label: t('settings.cloudSync'),
-      description: t('settings.cloudSyncDescription'),
+      description: syncLabel('加密同步 SSH 主机和关联凭证', 'Sync encrypted SSH hosts and their credentials'),
       icon: CloudUpload
     },
     {
@@ -511,15 +546,23 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   }
 
   const syncConnectionInput = (): CloudSyncConnectionInput => ({
+    type: databaseType,
     host: syncForm.host,
     port: Number(syncForm.port),
     database: syncForm.database,
     user: syncForm.user,
-    ...(syncForm.password ? { password: syncForm.password } : {})
+    ...(databasePassword ? { password: databasePassword } : {})
   })
 
   const updateSyncField = (field: keyof typeof syncForm, value: string) => {
-    setSyncForm((form) => ({ ...form, [field]: value }))
+    const next = { ...syncForm, [field]: value }
+    setDatabaseDrafts(drafts => ({ ...drafts, [databaseType]: next }))
+    try {
+      saveConnectionDraft(databaseType, next)
+      setDatabaseFeedback('')
+    } catch {
+      setDatabaseFeedback(t('settings.syncDraftFailed'))
+    }
   }
 
   const runSyncAction = async (action: () => Promise<string | null>, successKey?: string) => {
@@ -535,24 +578,52 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     }
   }
 
-  const saveSyncConnection = () =>
-    runSyncAction(async () => {
-      const error = await window.api.cloudSync.saveConnection(syncConnectionInput())
-      if (!error) setSyncForm((form) => ({ ...form, password: '' }))
-      return error
-    }, 'settings.syncConnectionSaved')
+  const resetDatabaseDraft = () => {
+    setDatabaseDrafts(drafts => ({ ...drafts, [databaseType]: null }))
+    setDatabasePassword('')
+    saveConnectionDraft(databaseType, null)
+  }
 
-  const testSyncConnection = () =>
-    runSyncAction(
-      () => window.api.cloudSync.testConnection(syncConnectionInput()),
-      'settings.syncConnectionOk'
-    )
+  const testSyncConnection = async () => {
+    setSyncBusy(true)
+    setDatabaseFeedback(t('settings.syncTestingConnection'))
+    try {
+      const error = await window.api.cloudSync.testConnection(syncConnectionInput())
+      if (error) {
+        setDatabaseFeedback(error)
+        return
+      }
+      setDatabaseConnections(connections => ({ ...connections, [databaseType]: {
+        host: syncForm.host.trim(), port: Number(syncForm.port), database: syncForm.database.trim(), user: syncForm.user.trim()
+      } }))
+      resetDatabaseDraft()
+      setDatabaseFeedback(t('settings.syncConnectionOk'))
+    } catch {
+      setDatabaseFeedback(t('settings.syncErrorUnknown'))
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const clearDatabaseConnection = () => runSyncAction(async () => {
+    const error = await window.api.cloudSync.clearConnection(databaseType)
+    if (!error) {
+      setClearConnectionAsk(false)
+      setDatabaseConnections(connections => ({ ...connections, [databaseType]: null }))
+      setGeneratedSyncKey(null)
+      setSyncKeyInput('')
+      setSyncKeyCopied(false)
+      setDatabaseFeedback('')
+      resetDatabaseDraft()
+    }
+    return error
+  }, 'settings.syncConnectionCleared')
 
   const generateSyncKey = async () => {
     setRegenKeyAsk(false)
     setSyncBusy(true)
     try {
-      const result = await window.api.cloudSync.generateKey()
+      const result = await window.api.cloudSync.generateKey(databaseType)
       setGeneratedSyncKey(result.key)
       setSyncKeyCopied(false)
       setSyncKeyInput('')
@@ -570,7 +641,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     if (syncBusy || !generatedSyncKey) return
     setSyncBusy(true)
     try {
-      const copied = await window.api.cloudSync.copyGeneratedKey()
+      const copied = await window.api.cloudSync.copyGeneratedKey(databaseType)
       if (copied) {
         setGeneratedSyncKey(null)
         setSyncKeyInput('')
@@ -587,7 +658,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
 
   const submitSyncKey = () =>
     runSyncAction(async () => {
-      const error = await window.api.cloudSync.setKey(syncKeyInput)
+      const error = await window.api.cloudSync.setKey(syncKeyInput, databaseType)
       if (!error) {
         setSyncKeyInput('')
         setSyncKeyMasked(true)
@@ -616,13 +687,13 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
         : t('settings.syncGenerateKey')
   const toggleSyncEnabled = (enabled: boolean) =>
     runSyncAction(
-      () => window.api.cloudSync.setEnabled(enabled),
+      () => window.api.cloudSync.setEnabled(enabled, databaseType),
       enabled ? 'settings.syncEnabled' : 'settings.syncDisabled'
     )
 
   const clearRemote = async () => {
     setClearRemoteAsk(false)
-    await runSyncAction(window.api.cloudSync.clearRemote, 'settings.syncCleared')
+    await runSyncAction(() => window.api.cloudSync.clearRemote(databaseType), 'settings.syncCleared')
   }
 
   const syncStatusText = (): string => {
@@ -639,9 +710,22 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
         return t('settings.syncErrorUnknown')
     }
     if (syncState.lastSyncAt) {
-      return t('settings.syncLastSyncAt', { time: new Date(syncState.lastSyncAt).toLocaleString() })
+      if (!syncState.enabled) return t('settings.syncDisabled')
+      if (syncState.lastResult?.skipped) return syncLabel('部分记录未同步，请重试。', 'Some records did not sync. Try again.')
+      return syncLabel(`同步完成，已同步 ${syncState.syncedHostCount ?? 0} 台主机`, `Sync complete. ${syncState.syncedHostCount ?? 0} hosts synced.`)
     }
     return t('settings.syncNever')
+  }
+
+  const databaseActive = github?.active === 'database' && (github.activeDatabase ?? 'postgresql') === databaseType
+  const backendBusy = syncBusy || githubBusy || Boolean(databaseStates.postgresql?.syncing || databaseStates.mysql?.syncing || github?.state.syncing)
+  const applyDatabase = async () => {
+    setDatabaseApplyAsk(false)
+    await runSyncAction(async () => {
+      const result = await window.api.cloudSync.github({ action: 'activate-database', type: databaseType })
+      setGithub(result.view)
+      return result.error ?? null
+    })
   }
 
   const updateStatusText = (): string => {    if (!updateStatus) return t('settings.updateLoading')
@@ -871,7 +955,16 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
             </TabsContent>
 
 <TabsContent value="interface" className="settings-restored">
-<SettingsSection title={t('settings.appearanceGroup')} ><div className="settings-form-grid"><div className="settings-preference-field "><Label htmlFor="settings-theme">{t('settings.theme')}</Label><Select value="dark" disabled><SelectTrigger id="settings-theme" title={t('settings.darkOnly')}><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="dark">{t('settings.darkTheme')}</SelectItem></SelectGroup></SelectContent></Select></div><div className="settings-preference-field "><Label htmlFor="settings-language">{t('settings.language')}</Label><SettingSelect id="settings-language" value={String(settings.language)} options={[{ value: 'system', label: t('settings.langSystem') }, { value: 'zh-CN', label: t('settings.langZh') }, { value: 'en-US', label: t('settings.langEn') }]} onChange={(value) => patch({ language: value as AppSettings['language'] })} /></div></div></SettingsSection>
+<SettingsSection title={t('settings.appearanceGroup')} ><div className="settings-form-grid"><div className="settings-preference-field "><Label htmlFor="settings-theme">{t('settings.theme')}</Label><SettingSelect
+  id="settings-theme"
+  value={settings.theme}
+  options={[
+    { value: 'light', label: t('settings.lightTheme') },
+    { value: 'dark', label: t('settings.darkTheme') },
+    { value: 'system', label: t('settings.automaticTheme') }
+  ]}
+  onChange={(value) => patch({ theme: value as AppSettings['theme'] })}
+/></div><div className="settings-preference-field "><Label htmlFor="settings-language">{t('settings.language')}</Label><SettingSelect id="settings-language" value={String(settings.language)} options={[{ value: 'system', label: t('settings.langSystem') }, { value: 'zh-CN', label: t('settings.langZh') }, { value: 'en-US', label: t('settings.langEn') }]} onChange={(value) => patch({ language: value as AppSettings['language'] })} /></div></div></SettingsSection>
 <SettingsSection title={t('settings.layoutGroup')} ><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.compactMode')}</div><p className="settings-control-description">{t('settings.compactModeDescription')}</p></div><SettingToggle checked={settings.compactMode} label={t('settings.compactMode')} onChange={(compactMode) => patch({ compactMode })} /></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.showTabBar')}</div><p className="settings-control-description">{t('settings.showTabBarDescription')}</p></div><span title={t('settings.notAvailable')}><Switch checked={true} disabled aria-label={t('settings.showTabBar')} /></span></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.interfaceAnimations')}</div><p className="settings-control-description">{t('settings.interfaceAnimationsDescription')}</p></div><SettingToggle checked={settings.interfaceAnimations} label={t('settings.interfaceAnimations')} onChange={(interfaceAnimations) => patch({ interfaceAnimations })} /></div><div className="settings-preference-row"><div><div className="settings-preference-label">{t('settings.showSessionInfoBar')}</div><p className="settings-control-description">{t('settings.showSessionInfoBarDescription')}</p></div><SettingToggle checked={settings.showSessionInfoBar} label={t('settings.showSessionInfoBar')} onChange={(showSessionInfoBar) => patch({ showSessionInfoBar })} /></div></SettingsSection>
 </TabsContent>
 
@@ -1118,6 +1211,20 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
           </TabsContent>
 
           <TabsContent value="sync" className="sync-settings">
+            <Tabs value={syncBackend} onValueChange={value => {
+              if (backendBusy) return
+              setDatabasePassword('')
+              setDatabaseFeedback('')
+              setSyncBackend(value as CloudSyncBackend)
+            }}>
+              <TabsList className="settings-sync-method" aria-label={syncLabel('同步方式', 'Sync method')}>
+                <TabsTrigger value="github">GitHub</TabsTrigger>
+                <TabsTrigger value="database">{syncLabel('数据库', 'Database')}</TabsTrigger>
+              </TabsList>
+              <TabsContent value="github">
+                <GitHubSyncSettings view={github} refresh={setGithub} busy={backendBusy} setBusy={setGithubBusy} />
+              </TabsContent>
+              <TabsContent value="database">
             <SettingsSection
               title={t('settings.syncConnection')}
               description={t('settings.syncConnectionHint')}
@@ -1125,11 +1232,31 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               <div className="flex max-w-[560px] flex-col gap-3">
                 <div className="settings-form-grid">
                   <div className="settings-form-wide">
+                    <Label htmlFor="sync-database-type">{syncLabel('数据库类型', 'Database type')}</Label>
+                    <SettingSelect
+                      id="sync-database-type"
+                      value={databaseType}
+                      options={[{ value: 'postgresql', label: 'PostgreSQL' }, { value: 'mysql', label: 'MySQL' }]}
+                      disabled={backendBusy}
+                      onChange={value => {
+                        if (value !== 'postgresql' && value !== 'mysql') return
+                        setGeneratedSyncKey(null)
+                        setSyncKeyInput('')
+                        setSyncKeyMasked(false)
+                        setSyncKeyCopied(false)
+                        setDatabasePassword('')
+                        setDatabaseFeedback('')
+                        setDatabaseType(value)
+                      }}
+                    />
+                  </div>
+                  <div className="settings-form-wide">
                     <Label htmlFor="sync-host">{t('settings.syncHost')}</Label>
                     <Input
                       id="sync-host"
                       value={syncForm.host}
-                      placeholder="db.xxxx.supabase.co"
+                      disabled={backendBusy || savedConnection === undefined}
+                      placeholder={databaseType === 'mysql' ? undefined : 'db.xxxx.supabase.co'}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('host', event.currentTarget.value)}
                     />
@@ -1140,6 +1267,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                       id="sync-port"
                       inputMode="numeric"
                       value={syncForm.port}
+                      disabled={backendBusy || savedConnection === undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('port', event.currentTarget.value)}
                     />
@@ -1149,7 +1277,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-database"
                       value={syncForm.database}
-                      placeholder="postgres"
+                      disabled={backendBusy || savedConnection === undefined}
+                      placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('database', event.currentTarget.value)}
                     />
@@ -1159,7 +1288,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-user"
                       value={syncForm.user}
-                      placeholder="postgres"
+                      disabled={backendBusy || savedConnection === undefined}
+                      placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('user', event.currentTarget.value)}
                     />
@@ -1170,34 +1300,25 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                       id="sync-password"
                       type="password"
                       autoComplete="new-password"
-                      value={syncForm.password}
-                      placeholder={
-                        syncState?.configured ? t('settings.syncPasswordSaved') : undefined
-                      }
-                      onChange={(event) => updateSyncField('password', event.currentTarget.value)}
+                      value={databasePassword}
+                      disabled={backendBusy || savedConnection === undefined}
+                      placeholder={sameDatabase ? t('settings.syncPasswordSaved') : undefined}
+                      onChange={(event) => {
+                        setDatabasePassword(event.currentTarget.value)
+                        setDatabaseFeedback('')
+                      }}
                     />
                   </div>
                 </div>
-                <div className="settings-backup-actions grid gap-3">
-                  <Button
-                    variant="solid"
-                    className="w-full"
-                    disabled={syncBusy}
-                    onClick={() => void saveSyncConnection()}
-                  >
-                    <Save data-icon="inline-start" />
-                    {t('settings.syncSaveConnection')}
+                <div className="settings-sync-inline-actions">
+                  <Button variant="secondary" disabled={backendBusy || !canTestDatabase} onClick={() => void testSyncConnection()}>
+                    <Unplug data-icon="inline-start" />{t('settings.syncTestConnection')}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    className="w-full"
-                    disabled={syncBusy}
-                    onClick={() => void testSyncConnection()}
-                  >
-                    <Unplug data-icon="inline-start" />
-                    {t('settings.syncTestConnection')}
-                  </Button>
+                  {hasDatabaseConnection && <Button variant="ghost" disabled={backendBusy || savedConnection === undefined} onClick={() => setClearConnectionAsk(true)}>
+                    <Trash2 data-icon="inline-start" />{t('settings.syncClearConnection')}
+                  </Button>}
                 </div>
+                {databaseFeedback && <p className="settings-control-description" role="status">{databaseFeedback}</p>}
               </div>
             </SettingsSection>
 
@@ -1229,13 +1350,13 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                         onClick={() => void copyGeneratedSyncKey()}>
                         {syncKeyCopied ? <Check /> : <Copy />}
                       </Button>
-                      <Button variant="icon" size="icon" disabled={syncBusy}
+                      <Button variant="icon" size="icon" disabled={backendBusy}
                         aria-label={t('settings.syncRegenerateKey')} title={t('settings.syncRegenerateKey')}
                         onClick={() => setRegenKeyAsk(true)}><RefreshCw /></Button>
                     </>}
                   </div>
                   {!syncState?.hasKey && !generatedSyncKey && !syncKeyMasked && (
-                    <Button variant="ghost" className="sync-generate" disabled={syncBusy} onClick={updateSyncKey}>
+                    <Button variant="ghost" className="sync-generate" disabled={backendBusy || Boolean(savedConnection && databaseEdited)} onClick={updateSyncKey}>
                       <KeyRound data-icon="inline-start" />{syncKeyActionLabel}
                     </Button>
                   )}
@@ -1256,42 +1377,38 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   </div>
                   <SettingToggle
                     checked={syncState?.enabled ?? false}
+                    disabled={backendBusy || !databaseActive || (!syncState?.enabled && databaseEdited)}
                     label={t('settings.syncEnable')}
                     onChange={(enabled) => void toggleSyncEnabled(enabled)}
                   />
                 </div>
                 <div className="sync-status-region">
                   <h3>{t('settings.syncStatusHeading')}</h3>
-                  <div className="sync-status-card" role="status" title={syncStatusText()}>
-                    <strong><RefreshCw aria-hidden="true" className={cn(syncState?.syncing && 'settings-status-spinning')} />
-                      {t(syncState?.syncing ? 'settings.syncSyncing' : syncState?.errorCode ? 'settings.syncStatusError' : !syncState?.enabled ? 'settings.syncDisabled' : syncState?.lastSyncAt ? 'settings.syncStatusNormal' : 'settings.syncNever')}
-                    </strong>
-                    <div className="sync-status-time"><small>{t('settings.syncTimeLabel')}</small>
-                      <span>{syncState?.lastSyncAt ? new Date(syncState.lastSyncAt).toLocaleString('sv-SE') : '-'}</span>
-                    </div>
-                    <div className="sync-status-grid">
-                      <span><small>{t('settings.syncHostCountLabel')}</small><b>{t('settings.syncHostCount', { count: syncState?.syncedHostCount ?? 0 })}</b></span>
-                      <span><small>{t('settings.syncCloudLabel')}</small><b>{t(syncState?.errorCode ? 'settings.syncCloudError' : syncState?.lastSyncAt ? 'settings.syncCloudNormal' : 'settings.syncNever')}</b></span>
-                    </div>
+                  <div className="sync-status-card" role="status" aria-busy={Boolean(syncState?.syncing)}>
+                    <strong><RefreshCw aria-hidden="true" className={cn(syncState?.syncing && 'settings-status-spinning')} />{syncStatusText()}</strong>
                   </div>
                 </div>
                 <div className="settings-backup-actions grid gap-3">
                   <Button
                     variant="solid"
                     className="w-full"
-                    disabled={syncBusy || !syncState?.enabled || syncState.syncing}
-                    onClick={() => void runSyncAction(async () => {
-                      const before = await window.api.cloudSync.getState()
+                    disabled={backendBusy || databaseEdited || !syncState?.configured || !syncState?.hasKey}
+                    onClick={() => {
+                      if (!databaseActive) { setDatabaseApplyAsk(true); return }
+                      if (!syncState?.enabled) { void toggleSyncEnabled(true); return }
+                      void runSyncAction(async () => {
+                      const before = await window.api.cloudSync.getState(databaseType)
                       if (!before.enabled || before.syncing) return null
-                      const error = await window.api.cloudSync.syncNow()
+                      const error = await window.api.cloudSync.syncNow(databaseType)
                       if (!error) {
-                        const after = await window.api.cloudSync.getState()
+                        const after = await window.api.cloudSync.getState(databaseType)
                         if ((after.lastSyncAt ?? 0) > (before.lastSyncAt ?? 0)) {
                           toast.success(t('settings.syncCompleted'))
                         }
                       }
                       return error
-                    })}
+                    })
+                    }}
                   >
                     <RefreshCw data-icon="inline-start" />
                     {t('settings.syncNow')}
@@ -1299,7 +1416,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="ghost"
                     className="w-full"
-                    disabled={syncBusy || !syncState?.configured}
+                    disabled={backendBusy || databaseEdited || !databaseActive || !syncState?.configured}
                     onClick={() => setClearRemoteAsk(true)}
                   >
                     <Trash2 data-icon="inline-start" />
@@ -1309,12 +1426,21 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               </div>
             </SettingsSection>
 
+            <SettingsConfirmation open={clearConnectionAsk} onOpenChange={setClearConnectionAsk}
+              title={t('settings.syncClearConnection')} description={t('settings.syncClearConnectionDesc')}
+              action={t('settings.syncClearConnection')} busy={backendBusy} onConfirm={() => void clearDatabaseConnection()} />
             <SettingsConfirmation open={regenKeyAsk} onOpenChange={setRegenKeyAsk}
               title={t('settings.syncRegenerateConfirmTitle')} description={t('settings.syncRegenerateConfirmDesc')}
               action={t('settings.syncRegenerateConfirm')} busy={syncBusy} onConfirm={() => void generateSyncKey()} />
             <SettingsConfirmation open={clearRemoteAsk} onOpenChange={setClearRemoteAsk}
               title={t('settings.syncClearConfirmTitle')} description={t('settings.syncClearConfirmDesc')}
               action={t('settings.syncClearConfirm')} busy={syncBusy} onConfirm={() => void clearRemote()} />
+            <SettingsConfirmation open={databaseApplyAsk} onOpenChange={setDatabaseApplyAsk}
+              title={syncLabel(`应用 ${databaseName} 同步`, `Use ${databaseName} sync`)}
+              description={syncLabel('确认后将停止原同步方式，并与数据库中的记录合并。同一条记录发生冲突时可能采用远端版本。', 'This stops the current sync method and merges records with the database. Conflicting records may keep the remote version.')}
+              action={syncLabel('应用并同步', 'Apply and sync')} destructive={false} busy={backendBusy} onConfirm={() => void applyDatabase()} />
+              </TabsContent>
+            </Tabs>
           </TabsContent>
 
           <TabsContent value="about" className="settings-restored settings-about">
@@ -1331,7 +1457,15 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     else void window.api.updater.restartAndInstall()
                   } else void window.api.updater.check()
                 }}><RefreshCw data-icon="inline-start" className={cn(['checking','downloading'].includes(updateStatus?.state ?? '') && 'settings-status-spinning')} />{t(updateStatus?.state === 'downloaded' ? 'settings.restartNow' : updateStatus?.state === 'checking' ? 'settings.updateCheckingButton' : updateStatus?.state === 'downloading' ? 'settings.updateDownloadingButton' : updateStatus?.state === 'error' ? 'settings.updateRetry' : 'settings.checkUpdate')}</Button>
-                <Button variant="secondary" onClick={() => void window.api.updater.openProject()}><img src={githubUrl} alt="" width={14} height={14} />GitHub</Button>
+                <Button variant="secondary" onClick={() => void window.api.updater.openProject()}>
+                  <span
+                    aria-hidden="true"
+                    data-icon="inline-start"
+                    className="pointer-events-none shrink-0 bg-current"
+                    style={{ mask: `url("${githubUrl}") center / contain no-repeat` }}
+                  />
+                  GitHub
+                </Button>
               </div>
             </SettingsSection>
 

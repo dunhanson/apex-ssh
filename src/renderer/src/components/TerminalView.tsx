@@ -1,3 +1,4 @@
+import { getResolvedTheme, subscribeTheme } from '@/lib/theme'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Terminal } from '@xterm/xterm'
@@ -89,13 +90,16 @@ export function TerminalView({ sessionId, host, active, autoConnect = true, snap
       cursorBlink: initial.cursorBlink,
       scrollback: initial.scrollback,
       scrollOnUserInput: initial.scrollOnInput,
-      theme: {
-        background: '#000000',
-        foreground: '#e5e5e5',
-        cursor: '#ffffff',
-        selectionBackground: 'rgba(255, 255, 255, 0.15)'
-      }
+      minimumContrastRatio: 4.5
     })
+
+    const applyTheme = () => {
+      term.options.theme = getResolvedTheme() === 'dark'
+        ? { background: '#000000', foreground: '#e5e5e5', cursor: '#ffffff', selectionBackground: 'rgba(255, 255, 255, 0.15)' }
+        : { background: '#f7f7f8', foreground: '#18181b', cursor: '#18181b', selectionBackground: 'rgba(0, 0, 0, 0.16)' }
+    }
+    applyTheme()
+    const unsubscribeTheme = subscribeTheme(applyTheme)
     const fit = new FitAddon()
     const serialize = new SerializeAddon()
     term.loadAddon(fit)
@@ -172,6 +176,7 @@ export function TerminalView({ sessionId, host, active, autoConnect = true, snap
       textarea?.removeEventListener('paste', guardNativePaste)
       unregisterTerminal(sessionId)
       term.dispose()
+      unsubscribeTheme()
       termRef.current = null
       fitRef.current = null
     }

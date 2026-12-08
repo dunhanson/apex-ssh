@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import { promises as fsp } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, resolve } from 'node:path'
@@ -78,7 +78,7 @@ function baseWindowOptions(width: number, height: number) {
     title: 'Apex SSH',
     icon: join(__dirname, '../../resources/icon.png'),
     frame: false,
-    backgroundColor: '#000000',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#f7f7f8',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -467,6 +467,7 @@ function registerIpc(): void {
     return error
   })
 
+  ipcMain.handle(IPC.ThemeGet, () => nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
   ipcMain.handle(IPC.SettingsGet, () => settings.getSettings())
   ipcMain.handle(IPC.SettingsSet, (_e, patch: Parameters<typeof settings.setSettings>[0]) => {
     const next = settings.setSettings(patch)
@@ -562,6 +563,15 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  nativeTheme.themeSource = settings.getSettings().theme
+  nativeTheme.on('updated', () => {
+    const theme = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.webContents.isDestroyed()) continue
+      win.setBackgroundColor(theme === 'dark' ? '#000000' : '#f7f7f8')
+      win.webContents.send(IPC.ThemeChanged, theme)
+    }
+  })
   registerIpc()
   createWindow()
   // 后台初始化更新服务：仅打包后的 Windows 生效，内部延迟触发首次检查

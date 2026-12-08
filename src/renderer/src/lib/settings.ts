@@ -14,6 +14,7 @@ let current: AppSettings = {
   copyOnSelect: false,
   confirmMultilinePaste: true,
   language: 'system',
+  theme: 'system',
   showSessionInfoBar: true,
   compactMode: false,
   interfaceAnimations: true,

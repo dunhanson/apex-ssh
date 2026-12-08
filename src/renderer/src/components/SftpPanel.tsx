@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { DropdownMenu } from 'radix-ui'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   Columns2,
+  Ellipsis,
   FileText,
   Folder,
   FolderPlus,
@@ -110,6 +112,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
   const [remote, setRemote] = useState<SftpListResult | null>(null)
   const [pathInput, setPathInput] = useState('')
   const [filter, setFilter] = useState('')
+  const [localFilter, setLocalFilter] = useState('')
+  const [splitFilters, setSplitFilters] = useState({ local: false, remote: false })
   const [creating, setCreating] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -135,6 +139,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
   const [localDeleteAsk, setLocalDeleteAsk] = useState<SftpEntry[] | null>(null)
   const transfers = useTransfers(sessionId)
   const listRef = useRef<HTMLDivElement>(null)
+  const localFilterButton = useRef<HTMLButtonElement>(null)
+  const remoteFilterButton = useRef<HTMLButtonElement>(null)
   const anchorRef = useRef<string | null>(null)
   const localAnchorRef = useRef<string | null>(null)
   const rowTargetRef = useRef<SftpEntry | null>(null)
@@ -204,6 +210,24 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
     const kw = filter.trim().toLowerCase()
     return kw ? remote.entries.filter((e) => e.name.toLowerCase().includes(kw)) : remote.entries
   }, [remote, filter])
+
+  const filteredLocal = useMemo(() => {
+    const entries = local?.entries ?? []
+    const keyword = localFilter.trim().toLowerCase()
+    return keyword ? entries.filter((entry) => entry.name.toLowerCase().includes(keyword)) : entries
+  }, [local, localFilter])
+
+  const changeFilter = (side: 'local' | 'remote', value: string) => {
+    if (side === 'local') {
+      setLocalFilter(value)
+      setSelLocal(new Set())
+      localAnchorRef.current = null
+    } else {
+      setFilter(value)
+      setSelRemote(new Set())
+      anchorRef.current = null
+    }
+  }
 
   /** 轮询任务终态后回调（传输完成后目标目录才需要刷新） */
   const watchTaskDone = useCallback((taskId: string, cb: () => void) => {
@@ -512,7 +536,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
 
   /** 双栏本地列表与远程列表保持一致：单击单选 / Ctrl 切换 / Shift 范围 */
   const handleLocalSelect = (entry: SftpEntry, e: React.MouseEvent) => {
-    const paths = (local?.entries ?? []).map((item) => item.path)
+    const paths = filteredLocal.map((item) => item.path)
     if (e.shiftKey && localAnchorRef.current) {
       const a = paths.indexOf(localAnchorRef.current)
       const b = paths.indexOf(entry.path)
@@ -547,6 +571,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
   /** 双栏左侧双击：目录进入，文件按设置快速上传 */
   const handleLocalEntryDoubleClick = (entry: SftpEntry) => {
     if (entry.type === 'dir') {
+      setLocalFilter('')
       refreshLocal(entry.path)
       return
     }
@@ -599,6 +624,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
     const [entry] = selectedLocalEntries()
     if (selLocal.size !== 1 || !entry) return
     if (entry.type === 'dir') {
+      setLocalFilter('')
       refreshLocal(entry.path)
       return
     }
@@ -635,7 +661,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
       key={entry.path}
       className={cn(
         'flex items-center gap-2 px-3 py-[5px] cursor-pointer font-mono text-[11px] transition-colors duration-75',
-        opts.selected ? 'bg-white/[0.07] text-fg' : 'text-dim hover:bg-white/[0.03]'
+        opts.selected ? 'bg-interaction/[0.07] text-fg' : 'text-dim hover:bg-interaction/[0.03]'
       )}
       onClick={opts.onClick}
       onDoubleClick={opts.onDoubleClick}
@@ -659,10 +685,10 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
       ) : (
         <span className="flex-1 min-w-0 truncate">{entry.name}</span>
       )}
-      <span className="w-[72px] text-right text-faint shrink-0">
+      <span className="sftp-entry-size w-[72px] text-right text-faint shrink-0">
         {entry.type === 'dir' ? '' : fmtSize(entry.size)}
       </span>
-      <span className="w-[92px] text-right text-ghost shrink-0">{fmtTime(entry.mtime)}</span>
+      <span className="sftp-entry-time w-[92px] text-right text-ghost shrink-0">{fmtTime(entry.mtime)}</span>
     </div>
   )
 
@@ -672,6 +698,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
       <ContextMenuTrigger asChild>
         <div
           ref={listRef}
+          data-sftp-list="remote"
           className="flex-1 min-h-0 overflow-y-auto py-1"
           onClick={(e) => {
             if (e.target !== e.currentTarget) return
@@ -689,7 +716,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
             </div>
           ) : filtered.length === 0 ? (
             <div className="px-4 py-6 text-center font-mono text-[11px] text-ghost">
-              {remote ? t('sftp.emptyDir') : t('sftp.loading')}
+              {remote ? t(filter.trim() && remote.entries.length ? 'sftp.noMatch' : 'sftp.emptyDir') : t('sftp.loading')}
             </div>
           ) : (
             filtered.map((entry) =>
@@ -722,6 +749,10 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        <ContextMenuItem disabled={!remotePath} onSelect={() => remotePath && refreshRemote(remotePath)}>
+          {t('sftp.refresh')}
+        </ContextMenuItem>
+        {menuEntry && <ContextMenuSeparator />}
         {menuEntry ? (
           <>
             <ContextMenuItem
@@ -761,21 +792,15 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
           </>
         ) : (
           <>
-            <ContextMenuItem onSelect={() => remotePath && refreshRemote(remotePath)}>
-              {t('sftp.refresh')}
-            </ContextMenuItem>
             <ContextMenuItem onSelect={() => setCreating(true)}>
               {t('sftp.newFolder')}
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={async () => startUpload(await window.api.dialog.pickFiles())}>
+            <ContextMenuItem onSelect={pickUploadFiles}>
               {t('sftp.uploadFile')}
             </ContextMenuItem>
             <ContextMenuItem
-              onSelect={async () => {
-                const dir = await window.api.dialog.pickDirectory()
-                if (dir) startUpload([dir])
-              }}
+              onSelect={pickUploadFolder}
             >
               {t('sftp.uploadFolder')}
             </ContextMenuItem>
@@ -796,7 +821,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
     const value = side === 'local' ? localPathInput : pathInput
     return (
       <input
-        className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-white/20"
+        className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-interaction/20"
         value={value}
         aria-label={t(side === 'local' ? 'sftp.localPath' : 'sftp.remotePath')}
         spellCheck={false}
@@ -815,24 +840,99 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
     )
   }
 
+  const pickUploadFiles = async () => startUpload(await window.api.dialog.pickFiles())
+  const pickUploadFolder = async () => {
+    const directory = await window.api.dialog.pickDirectory()
+    if (directory) startUpload([directory])
+  }
+
+  const renderSplitToolbar = (side: 'local' | 'remote') => {
+    const isLocal = side === 'local'
+    const path = isLocal ? localPath : remotePath
+    const refresh = isLocal ? refreshLocal : refreshRemote
+    const filterOpen = splitFilters[side] || Boolean((isLocal ? localFilter : filter).length)
+    const filterLabel = t(isLocal ? 'sftp.localFilter' : 'sftp.remoteFilter')
+    const filterButton = isLocal ? localFilterButton : remoteFilterButton
+    const toolClass = 'icon-btn sftp-split-tool'
+    return (
+      <>
+        <div className="sftp-split-toolbar">
+          <div className="sftp-split-navigation">
+            <span className="shrink-0 font-mono text-[10px] text-dim">{t(`sftp.${side}`)}</span>
+            <button type="button" className={toolClass} title={t('sftp.upLevel')} disabled={!path}
+              onClick={() => path && refresh(parentOf(isLocal ? path.replace(/\\/g, '/') : path))}>
+              <ArrowUp className="size-3.5" />
+            </button>
+            {renderSplitPath(side)}
+          </div>
+          <div className="sftp-split-actions">
+            <button type="button" className={toolClass} title={t('sftp.refresh')} disabled={!path} onClick={() => path && refresh(path)}>
+              <RefreshCw className="size-3.5" />
+            </button>
+            <button type="button" className={toolClass} title={t('sftp.newFolder')} disabled={!path} onClick={() => isLocal ? setLocalCreating(true) : setCreating(true)}>
+              <FolderPlus className="size-3.5" />
+            </button>
+            <button ref={filterButton} type="button" className={toolClass} title={filterLabel} aria-expanded={filterOpen}
+              onClick={() => {
+                setSplitFilters((current) => ({ ...current, [side]: !filterOpen }))
+                if (filterOpen) changeFilter(side, '')
+              }}>
+              <Search className="size-3.5" />
+            </button>
+            {!isLocal && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button type="button" className={toolClass} title={t('sftp.more')} disabled={!path}>
+                    <Ellipsis className="size-3.5" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-36 rounded-sm border border-line-strong bg-raised py-1 shadow-lg">
+                    <DropdownMenu.Item className="sftp-menu-item" onSelect={() => void pickUploadFiles()}>{t('sftp.uploadFile')}</DropdownMenu.Item>
+                    <DropdownMenu.Item className="sftp-menu-item" onSelect={() => void pickUploadFolder()}>{t('sftp.uploadFolder')}</DropdownMenu.Item>
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
+          </div>
+        </div>
+        {filterOpen && (
+          <div className="flex shrink-0 px-2.5 pb-1.5">
+            <input autoFocus className="w-full min-w-0 rounded-sm border border-line bg-elevated px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-interaction/20"
+              aria-label={filterLabel} placeholder={t('sftp.filter')} value={isLocal ? localFilter : filter}
+              onChange={(event) => changeFilter(side, event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return
+                event.stopPropagation()
+                setSplitFilters((current) => ({ ...current, [side]: false }))
+                changeFilter(side, '')
+                filterButton.current?.focus()
+              }}
+            />
+          </div>
+        )}
+      </>
+    )
+  }
+
   return (
-    <div className="shrink-0 flex flex-col border-t border-white/[0.06] bg-panel" style={{ height }}>
+    <div className="shrink-0 flex flex-col border-t border-interaction/[0.06] bg-panel" style={{ height }}>
       {/* 高度拖拽条 */}
       <div
-        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-white/[0.08] transition-colors"
+        className="h-[5px] -mt-[3px] shrink-0 cursor-row-resize relative z-10 hover:bg-interaction/[0.08] transition-colors"
         onMouseDown={startHeightDrag}
         title={t('sftp.dragHeight')}
       />
 
       {/* 工具栏 */}
-      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.06]">
+      <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-interaction/[0.06]">
         {mode === 'panel' ? (
           <>
             <button className="icon-btn" title={t('sftp.upLevel')} onClick={() => remotePath && refreshRemote(parentOf(remotePath))}>
               <ArrowUp className="size-3.5" />
             </button>
             <input
-              className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-white/20"
+              className="flex-1 min-w-0 bg-elevated border border-line rounded-sm px-2 py-[3px] font-mono text-[11px] text-fg outline-none focus:border-interaction/20"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && refreshRemote(pathInput.trim() || '/')}
@@ -841,10 +941,10 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
             <div className="flex items-center gap-1 bg-elevated border border-line rounded-sm px-2 py-[3px]">
               <Search className="size-3 text-ghost shrink-0" />
               <input
-                className="bg-transparent border-none outline-none font-mono text-[11px] text-fg w-20 placeholder:text-[#2e2e2e]"
+                className="bg-transparent border-none outline-none font-mono text-[11px] text-fg w-20 placeholder:text-faint"
                 placeholder={t('sftp.filter')}
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                onChange={(e) => changeFilter('remote', e.target.value)}
               />
             </div>
             <button className="icon-btn" title={t('sftp.refresh')} onClick={() => remotePath && refreshRemote(remotePath)}>
@@ -856,17 +956,14 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
             <button
               className="icon-btn"
               title={t('sftp.uploadFile')}
-              onClick={async () => startUpload(await window.api.dialog.pickFiles())}
+              onClick={pickUploadFiles}
             >
               <Upload className="size-3.5" />
             </button>
             <button
               className="icon-btn"
               title={t('sftp.uploadFolder')}
-              onClick={async () => {
-                const dir = await window.api.dialog.pickDirectory()
-                if (dir) startUpload([dir])
-              }}
+              onClick={pickUploadFolder}
             >
               <Folder className="size-3.5" />
             </button>
@@ -875,7 +972,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
           <div className="flex-1" />
         )}
         <button
-          className={cn('icon-btn', mode === 'split' && '!text-fg bg-white/[0.06]')}
+          className={cn('icon-btn', mode === 'split' && '!text-fg bg-interaction/[0.06]')}
           title={mode === 'panel' ? t('sftp.toSplit') : t('sftp.toPanel')}
           onClick={() => setMode((m) => (m === 'panel' ? 'split' : 'panel'))}
         >
@@ -905,16 +1002,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
         ) : (
           <>
             {/* 本地侧 */}
-            <div className="flex-1 min-w-0 flex flex-col border-r border-white/[0.06]">
-              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.04]">
-                <span className="w-10 shrink-0 text-center font-mono text-[10px] text-faint">
-                  {t('sftp.local')}
-                </span>
-                <button className="icon-btn" title={t('sftp.upLevel')} onClick={() => localPath && refreshLocal(parentOf(localPath.replace(/\\/g, '/')))}>
-                  <ArrowUp className="size-3.5" />
-                </button>
-                {renderSplitPath('local')}
-              </div>
+            <div data-sftp-pane="local" className="sftp-split-pane flex-1 min-w-0 flex flex-col border-r border-interaction/[0.06]">
+              {renderSplitToolbar('local')}
               <ContextMenu>
                 <ContextMenuTrigger asChild>
                   <div
@@ -924,6 +1013,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
                       setSelLocal(new Set())
                       localAnchorRef.current = null
                     }}
+                    data-sftp-list="local"
                     onContextMenu={() => {
                       setLocalMenuEntry(localRowTargetRef.current)
                       localRowTargetRef.current = null
@@ -931,8 +1021,12 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
                   >
                     {local?.error ? (
                       <div className="px-4 py-6 text-center font-mono text-[11px] text-danger">{local.error}</div>
+                    ) : filteredLocal.length === 0 ? (
+                      <div className="px-4 py-6 text-center font-mono text-[11px] text-ghost">
+                        {local ? t(localFilter.trim() && local.entries.length ? 'sftp.noMatch' : 'sftp.emptyDir') : t('sftp.loading')}
+                      </div>
                     ) : (
-                      (local?.entries ?? []).map((entry) =>
+                      filteredLocal.map((entry) =>
                         renderEntryRow(entry, {
                           selected: selLocal.has(entry.path),
                           renaming: localRenaming === entry.path,
@@ -962,6 +1056,10 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
+                  <ContextMenuItem disabled={!localPath} onSelect={() => localPath && refreshLocal(localPath)}>
+                    {t('sftp.refresh')}
+                  </ContextMenuItem>
+                  {localMenuEntry && <ContextMenuSeparator />}
                   {localMenuEntry ? (
                     <>
                       <ContextMenuItem disabled={selLocal.size !== 1} onSelect={openLocalSelection}>
@@ -998,9 +1096,6 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
                     </>
                   ) : (
                     <>
-                      <ContextMenuItem onSelect={() => localPath && refreshLocal(localPath)}>
-                        {t('sftp.refresh')}
-                      </ContextMenuItem>
                       <ContextMenuItem onSelect={() => setLocalCreating(true)}>
                         {t('sftp.newFolder')}
                       </ContextMenuItem>
@@ -1036,16 +1131,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
               </button>
             </div>
             {/* 远程侧 */}
-            <div className="flex-1 min-w-0 flex flex-col border-l border-white/[0.06]">
-              <div className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 border-b border-white/[0.04]">
-                <span className="w-10 shrink-0 text-center font-mono text-[10px] text-faint">
-                  {t('sftp.remote')}
-                </span>
-                <button className="icon-btn" title={t('sftp.upLevel')} onClick={() => remotePath && refreshRemote(parentOf(remotePath))}>
-                  <ArrowUp className="size-3.5" />
-                </button>
-                {renderSplitPath('remote')}
-              </div>
+            <div data-sftp-pane="remote" className="sftp-split-pane flex-1 min-w-0 flex flex-col border-l border-interaction/[0.06]">
+              {renderSplitToolbar('remote')}
               {renderRemoteList()}
             </div>
           </>
@@ -1053,7 +1140,7 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
 
         {/* 拖拽目标高亮遮罩 */}
         {dragOver && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 border-2 border-dashed border-white/25 pointer-events-none">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 border-2 border-dashed border-interaction/25 pointer-events-none">
             <span className="font-mono text-[12px] text-fg">{t('sftp.dropTo', { path: remotePath })}</span>
           </div>
         )}
@@ -1061,8 +1148,8 @@ export function SftpPanel({ sessionId, onClose }: SftpPanelProps) {
 
       {/* 传输队列 */}
       {transfers.length > 0 && (
-        <div className="shrink-0 border-t border-white/[0.06]">
-          <div className="h-6 flex items-center justify-between px-3 border-b border-white/[0.04]">
+        <div className="shrink-0 border-t border-interaction/[0.06]">
+          <div className="h-6 flex items-center justify-between px-3 border-b border-interaction/[0.04]">
             <span className="font-mono text-[10px] tracking-[0.1em] text-ghost">{t('sftp.queue')}</span>
             <button
               className="font-mono text-[10px] text-faint hover:text-dim cursor-pointer outline-none transition-colors"
@@ -1199,23 +1286,22 @@ function TransferRow({ item }: { item: TransferItem }) {
   return (
     <div className="flex items-center gap-2 px-3 py-[4px] font-mono text-[11px]">
       {item.direction === 'up' ? (
-        <ArrowUp className="size-3 shrink-0" style={{ color: '#4ade80' }} />
+        <ArrowUp className="size-3 shrink-0 text-ok" />
       ) : (
-        <ArrowDown className="size-3 shrink-0" style={{ color: '#60a5fa' }} />
+        <ArrowDown className="size-3 shrink-0 text-transfer-download" />
       )}
       <span className="w-[180px] truncate text-dim" title={item.name}>{item.name}</span>
       <span className="w-[128px] shrink-0 whitespace-nowrap text-right text-faint">
         {fmtSize(item.transferred)} / {item.total > 0 ? fmtSize(item.total) : '…'}
       </span>
-      <div className={cn('flex-1 h-[3px] bg-white/[0.06] rounded-full overflow-hidden', !showTransferProgress && 'invisible')}>
+      <div className={cn('flex-1 h-[3px] bg-interaction/[0.06] rounded-full overflow-hidden', !showTransferProgress && 'invisible')}>
         <div
           className={cn(
             'h-full transition-[width] duration-200',
-            item.status === 'error' ? 'bg-danger' : item.direction === 'up' ? 'bg-ok' : ''
+            item.status === 'error' ? 'bg-danger' : item.direction === 'up' ? 'bg-ok' : 'bg-transfer-download'
           )}
           style={{
-            width: `${pct}%`,
-            background: item.status === 'error' ? undefined : item.direction === 'down' ? '#60a5fa' : undefined
+            width: `${pct}%`
           }}
         />
       </div>

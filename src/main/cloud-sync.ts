@@ -9,7 +9,12 @@ import type {
   CloudSyncGenerateKeyResult,
   CloudSyncResult,
   CloudSyncState,
-  HostConfig
+  HostConfig,
+  CloudSyncBackend,
+  CloudSyncDatabaseType,
+  GitHubSyncAction,
+  GitHubSyncResponse,
+  GitHubSyncView
 } from '@shared/types'
 import { IPC } from '@shared/types'
 import type {
@@ -43,17 +48,18 @@ import {
   upsertKeyForSync,
   upsertPasswordForSync
 } from './credentials'
+import { GitHubSyncError, GitHubSyncRepository, gitHubKeyCheckId, type GitHubSyncConnection } from './github-sync'
 import { deleteHostForSync, listHosts, upsertHostForSync } from './hosts'
 
 /**
- * 云同步服务（PostgreSQL 直连，推荐用户自建 Supabase 免费项目）。
+ * 云同步服务，支持直接连接用户配置的数据库。
  *
  * - 平台不持有任何数据：数据库连接参数由用户填写，云端只存端到端加密后的密文。
  * - 同步密钥（24 位随机）与数据库密码经 safeStorage 加密持久化，明文只在主进程
  *   内存中短暂存在，IPC 永不返回密钥、数据库密码或解密载荷。
  * - 冲突按记录“后写胜出”；合并决策在 cloud-sync-merge.ts（纯函数），
  *   记录加解密在 sync-record-crypto.ts，本文件只做连接、IO、状态广播与 IPC。
- * - pg 懒加载，未配置云同步时不产生任何网络请求。
+ * - 数据库驱动按需加载，未配置云同步时不产生任何网络请求。
  */
 
 const SYNC_FORMAT_VERSION = String(SYNC_RECORD_VERSION)
@@ -71,7 +77,18 @@ interface StoredConnection {
   passwordBlob: string
 }
 
-interface CloudSyncPersistent {
+interface GitHubSyncPersistent {
+  connection?: GitHubSyncConnection & { tokenBlob: string }
+  syncKeyBlob?: string
+  enabled: boolean
+  shadow: ShadowState
+  lastSyncAt?: number
+  lastResult?: CloudSyncResult
+  commitSha?: string
+  rotationKeyBlob?: string
+}
+
+interface DatabaseSyncPersistent {
   connection?: StoredConnection
   /** 同步密钥的 safeStorage 密文 base64 */
   syncKeyBlob?: string
@@ -79,6 +96,13 @@ interface CloudSyncPersistent {
   shadow: ShadowState
   lastSyncAt?: number
   lastResult?: CloudSyncResult
+}
+
+interface CloudSyncPersistent extends DatabaseSyncPersistent {
+  activeBackend?: CloudSyncBackend
+  activeDatabase?: CloudSyncDatabaseType
+  github?: GitHubSyncPersistent
+  mysql?: DatabaseSyncPersistent
 }
 
 const store = new Store<CloudSyncPersistent>({
@@ -89,20 +113,27 @@ const store = new Store<CloudSyncPersistent>({
   defaults: { enabled: false, shadow: {} }
 })
 
-type PgClient = import('pg').Client
-
-/** 懒加载 pg，避免未启用云同步的用户承担加载成本 */
-function loadPg(): typeof import('pg') {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  return require('pg') as typeof import('pg')
+interface SyncDatabaseClient {
+  type: CloudSyncDatabaseType
+  query(sql: string, parameters?: (string | number | boolean | Date)[]): Promise<{ rows: Record<string, unknown>[] }>
+  end(): Promise<void>
 }
 
 let syncing = false
-let lastError: { code: CloudSyncErrorCode; message: string } | undefined
+const databaseErrors: Partial<Record<CloudSyncDatabaseType, { code: CloudSyncErrorCode; message: string }>> = {}
 let debounceTimer: NodeJS.Timeout | null = null
-let pendingGeneratedSyncKey: string | null = null
+const pendingDatabaseKeys: Partial<Record<CloudSyncDatabaseType, string>> = {}
 
-function persisted(): CloudSyncPersistent {
+function databaseType(value: unknown): CloudSyncDatabaseType {
+  return value === 'mysql' ? 'mysql' : 'postgresql'
+}
+
+function activeDatabase(): CloudSyncDatabaseType {
+  return databaseType(store.get('activeDatabase'))
+}
+
+function persisted(type = activeDatabase()): DatabaseSyncPersistent {
+  if (type === 'mysql') return store.get('mysql') ?? { enabled: false, shadow: {} }
   return {
     enabled: store.get('enabled', false),
     shadow: store.get('shadow', {}),
@@ -111,6 +142,67 @@ function persisted(): CloudSyncPersistent {
     lastSyncAt: store.get('lastSyncAt'),
     lastResult: store.get('lastResult')
   }
+}
+
+function saveDatabase(type: CloudSyncDatabaseType, changes: Partial<DatabaseSyncPersistent>): void {
+  if (type === 'mysql') store.set('mysql', { ...persisted(type), ...changes })
+  else for (const [key, value] of Object.entries(changes)) store.set(key, value)
+}
+
+function isActiveDatabase(type: CloudSyncDatabaseType): boolean {
+  return activeBackend() === 'database' && activeDatabase() === type
+}
+
+function gitHubState(): GitHubSyncPersistent {
+  return store.get('github') ?? { enabled: false, shadow: {} }
+}
+
+function activeBackend(): CloudSyncBackend | null {
+  return store.get('activeBackend') ?? (persisted().connection ? 'database' : null)
+}
+
+let githubError: string | undefined
+let githubBusy = false
+let databaseBusy = false
+let githubNeedsKey: boolean | null = null
+let githubGeneratedKey: string | null = null
+let githubSyncing = false
+
+function githubView(): GitHubSyncView {
+  const state = gitHubState()
+  return {
+    active: activeBackend(),
+    activeDatabase: activeDatabase(),
+    connection: state.connection ? { owner: state.connection.owner, repository: state.connection.repository } : null,
+    needsKey: githubNeedsKey,
+    state: {
+      configured: !!state.connection,
+      enabled: state.enabled && activeBackend() === 'github',
+      hasKey: !!state.syncKeyBlob,
+      syncing: githubSyncing,
+      syncedHostCount: countSyncedHosts(state.shadow),
+      lastSyncAt: state.lastSyncAt,
+      lastResult: state.lastResult,
+      message: githubError
+    }
+  }
+}
+
+function githubRepository(state = gitHubState()): GitHubSyncRepository {
+  const token = decryptBlob(state.connection?.tokenBlob)
+  if (!token || !state.connection) throw new GitHubSyncError('请先填写仓库和访问令牌并测试连接。')
+  return new GitHubSyncRepository(state.connection, token)
+}
+
+function sealSecret(secret: string): string {
+  if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+    throw new GitHubSyncError('系统密钥库不可用，无法保存同步凭证。')
+  }
+  return safeStorage.encryptString(secret).toString('base64')
+}
+
+function githubMessage(error: unknown): string {
+  return error instanceof GitHubSyncError ? error.message : 'GitHub 同步失败，请重试。'
 }
 
 function decryptBlob(blob: string | undefined): string | null {
@@ -122,17 +214,14 @@ function decryptBlob(blob: string | undefined): string | null {
   }
 }
 
-function resolveSyncKey(): string | null {
-  return decryptBlob(persisted().syncKeyBlob)
-}
-
-function currentState(): CloudSyncState {
-  const state = persisted()
+function currentState(type = activeDatabase()): CloudSyncState {
+  const state = persisted(type)
+  const lastError = databaseErrors[type]
   return {
     configured: !!state.connection,
-    enabled: state.enabled,
+    enabled: state.enabled && isActiveDatabase(type),
     hasKey: !!state.syncKeyBlob,
-    syncing,
+    syncing: syncing && isActiveDatabase(type),
     syncedHostCount: countSyncedHosts(state.shadow),
     ...(state.lastSyncAt ? { lastSyncAt: state.lastSyncAt } : {}),
     ...(state.lastResult ? { lastResult: state.lastResult } : {}),
@@ -143,7 +232,9 @@ function currentState(): CloudSyncState {
 function broadcastState(): void {
   const snapshot = currentState()
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.webContents.isDestroyed()) win.webContents.send(IPC.CloudSyncStateChanged, snapshot)
+    if (!win.webContents.isDestroyed()) {
+      win.webContents.send(IPC.CloudSyncStateChanged, snapshot)
+    }
   }
 }
 
@@ -156,7 +247,7 @@ function broadcastApplied(): void {
 
 function normalizeConnectionInput(
   input: CloudSyncConnectionInput
-): { host: string; port: number; database: string; user: string } | string {
+): Omit<StoredConnection, 'passwordBlob'> | string {
   const host = typeof input.host === 'string' ? input.host.trim() : ''
   const database = typeof input.database === 'string' ? input.database.trim() : ''
   const user = typeof input.user === 'string' ? input.user.trim() : ''
@@ -169,12 +260,29 @@ function normalizeConnectionInput(
 }
 
 async function connectWith(
-  connection: { host: string; port: number; database: string; user: string },
+  connection: Omit<StoredConnection, 'passwordBlob'> & { type?: CloudSyncDatabaseType },
   password: string
-): Promise<PgClient> {
-  const { Client } = loadPg()
+): Promise<SyncDatabaseClient> {
+  const { type = 'postgresql', host, port, database, user } = connection
+  const options = { host, port, database, user }
+  if (type === 'mysql') {
+    const { createConnection } = await import('mysql2/promise')
+    const client = await createConnection({
+      ...options, password, timezone: 'Z', connectTimeout: CONNECT_TIMEOUT_MS,
+      ssl: { rejectUnauthorized: true, verifyIdentity: true }
+    })
+    return {
+      type,
+      async query(sql, parameters = []) {
+        const [rows] = await client.execute({ sql, timeout: 30_000 }, parameters)
+        return { rows: Array.isArray(rows) ? rows as Record<string, unknown>[] : [] }
+      },
+      end: () => client.end()
+    }
+  }
+  const { Client } = await import('pg')
   const client = new Client({
-    ...connection,
+    ...options,
     password,
     // 与 Supabase Shared Pooler 的默认直连方式保持一致，不启用 PostgreSQL TLS。
     ssl: false,
@@ -182,31 +290,58 @@ async function connectWith(
     statement_timeout: 30_000
   })
   await client.connect()
-  return client
+  return {
+    type,
+    query: (sql, parameters) => client.query(sql, parameters),
+    end: () => client.end()
+  }
 }
 
 /** 初始化表结构并校验格式版本；更高版本拒绝同步并提示升级 */
-async function ensureSchema(client: PgClient): Promise<void> {
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS apex_sync_records (
-      record_id TEXT PRIMARY KEY,
-      kind TEXT NOT NULL,
-      envelope JSONB NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL,
-      deleted BOOLEAN NOT NULL DEFAULT FALSE
+async function ensureSchema(client: SyncDatabaseClient): Promise<void> {
+  if (client.type === 'mysql') {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS apex_sync_records (
+        record_id VARCHAR(256) COLLATE utf8mb4_bin PRIMARY KEY,
+        kind VARCHAR(32) NOT NULL,
+        envelope JSON NOT NULL,
+        updated_at DATETIME(3) NOT NULL,
+        deleted BOOLEAN NOT NULL DEFAULT FALSE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS apex_sync_meta (
+        \`key\` VARCHAR(64) COLLATE utf8mb4_bin PRIMARY KEY,
+        value VARCHAR(64) NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `)
+    await client.query(
+      'INSERT INTO apex_sync_meta (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = apex_sync_meta.value',
+      ['format_version', SYNC_FORMAT_VERSION]
     )
-  `)
-  await client.query(`
-    CREATE TABLE IF NOT EXISTS apex_sync_meta (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
+  } else {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS apex_sync_records (
+        record_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        envelope JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL,
+        deleted BOOLEAN NOT NULL DEFAULT FALSE
+      )
+    `)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS apex_sync_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    `)
+    await client.query(
+      'INSERT INTO apex_sync_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING',
+      ['format_version', SYNC_FORMAT_VERSION]
     )
-  `)
-  await client.query(
-    'INSERT INTO apex_sync_meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING',
-    ['format_version', SYNC_FORMAT_VERSION]
-  )
-  const result = await client.query("SELECT value FROM apex_sync_meta WHERE key = 'format_version'")
+  }
+  const keyColumn = client.type === 'mysql' ? '`key`' : 'key'
+  const result = await client.query(`SELECT value FROM apex_sync_meta WHERE ${keyColumn} = 'format_version'`)
   const version = result.rows[0]?.value
   if (version !== SYNC_FORMAT_VERSION) {
     throw new CloudSyncError('format', '云端同步数据由更新版本的应用写入，请升级后再同步')
@@ -433,7 +568,7 @@ interface RemoteRow {
 
 const VALID_KINDS = new Set<SyncRecordKind>(['host', 'password', 'key'])
 
-async function fetchRemoteRows(client: PgClient): Promise<Map<string, RemoteRow>> {
+async function fetchRemoteRows(client: SyncDatabaseClient): Promise<Map<string, RemoteRow>> {
   const result = await client.query(
     'SELECT record_id, kind, envelope, updated_at, deleted FROM apex_sync_records'
   )
@@ -447,7 +582,7 @@ async function fetchRemoteRows(client: PgClient): Promise<Map<string, RemoteRow>
       recordId,
       kind,
       updatedAt,
-      deleted: row.deleted === true,
+      deleted: row.deleted === true || row.deleted === 1,
       envelope: row.envelope
     })
   }
@@ -455,7 +590,7 @@ async function fetchRemoteRows(client: PgClient): Promise<Map<string, RemoteRow>
 }
 
 async function upsertRemoteRecord(
-  client: PgClient,
+  client: SyncDatabaseClient,
   recordId: string,
   kind: SyncRecordKind,
   envelope: SyncRecordEnvelope,
@@ -463,22 +598,36 @@ async function upsertRemoteRecord(
   deleted: boolean
 ): Promise<void> {
   // 服务端后写胜出护栏：远端已有更新记录时本次写入被忽略
+  const values = [recordId, kind, JSON.stringify(envelope), new Date(updatedAt), deleted]
+  if (client.type === 'mysql') {
+    // MySQL 按顺序应用赋值，最后更新用于比较的时间戳。
+    await client.query(
+      `INSERT INTO apex_sync_records (record_id, kind, envelope, updated_at, deleted)
+       VALUES (?, ?, ?, ?, ?) AS incoming
+       ON DUPLICATE KEY UPDATE
+         envelope = IF(apex_sync_records.updated_at < incoming.updated_at, incoming.envelope, apex_sync_records.envelope),
+         deleted = IF(apex_sync_records.updated_at < incoming.updated_at, incoming.deleted, apex_sync_records.deleted),
+         updated_at = GREATEST(apex_sync_records.updated_at, incoming.updated_at)`,
+      values
+    )
+    return
+  }
   await client.query(
     `INSERT INTO apex_sync_records (record_id, kind, envelope, updated_at, deleted)
      VALUES ($1, $2, $3::jsonb, $4, $5)
      ON CONFLICT (record_id) DO UPDATE
        SET envelope = EXCLUDED.envelope, updated_at = EXCLUDED.updated_at, deleted = EXCLUDED.deleted
        WHERE apex_sync_records.updated_at < EXCLUDED.updated_at`,
-    [recordId, kind, JSON.stringify(envelope), new Date(updatedAt), deleted]
+    values
   )
 }
 
-async function deleteAllRemoteRecords(client: PgClient): Promise<void> {
+async function deleteAllRemoteRecords(client: SyncDatabaseClient): Promise<void> {
   await client.query('DELETE FROM apex_sync_records')
 }
 
 /** 用当前同步密钥试解密远端样本记录，校验密钥正确性 */
-async function verifyKeyAgainstRemote(client: PgClient, syncKey: string): Promise<boolean> {
+async function verifyKeyAgainstRemote(client: SyncDatabaseClient, syncKey: string): Promise<boolean> {
   const result = await client.query(
     'SELECT record_id, kind, envelope FROM apex_sync_records WHERE deleted = FALSE LIMIT 3'
   )
@@ -495,16 +644,17 @@ async function verifyKeyAgainstRemote(client: PgClient, syncKey: string): Promis
   return true
 }
 
-async function openVerifiedClient(): Promise<{ client: PgClient; syncKey: string }> {
-  const state = persisted()
+async function openVerifiedClient(type = activeDatabase(), verifyKey = false): Promise<{ client: SyncDatabaseClient; syncKey: string }> {
+  const state = persisted(type)
   if (!state.connection) throw new CloudSyncError('connection', '尚未配置数据库连接')
   const password = decryptBlob(state.connection.passwordBlob)
-  if (password === null) throw new CloudSyncError('connection', '数据库密码不可用，请重新保存连接参数')
-  const syncKey = resolveSyncKey()
+  if (password === null) throw new CloudSyncError('connection', '数据库密码不可用，请重新测试连接')
+  const syncKey = decryptBlob(state.syncKeyBlob)
   if (!syncKey) throw new CloudSyncError('key', '尚未设置同步密钥')
-  const client = await connectWith(state.connection, password)
+  const client = await connectWith({ ...state.connection, type }, password)
   try {
     await ensureSchema(client)
+    if (verifyKey && !(await verifyKeyAgainstRemote(client, syncKey))) throw new CloudSyncError('key', SYNC_KEY_ERROR)
   } catch (error) {
     await client.end().catch(() => undefined)
     throw error
@@ -516,144 +666,188 @@ async function openVerifiedClient(): Promise<{ client: PgClient; syncKey: string
  * 执行一次完整同步：拉取远端 → 三方合并 → 应用拉取 → 推送变更。
  * 单条记录失败（解密、校验、写入）只计入 skipped / 错误日志，不中断其他记录。
  */
-export async function syncNow(): Promise<string | null> {
-  const state = persisted()
-  if (!state.enabled || syncing) return null
-  syncing = true
-  lastError = undefined
+export async function syncNow(fromGitHubAction = false): Promise<string | null> {
+  if (!activeBackend()) return null
+  const github = activeBackend() === 'github'
+  const type = activeDatabase()
+  const state = github ? gitHubState() : persisted(type)
+  if (!state.enabled || syncing || githubSyncing || ((githubBusy || databaseBusy) && !fromGitHubAction)) return null
+  syncing = !github
+  githubSyncing = github
+  if (github) githubError = undefined
+  else delete databaseErrors[type]
   broadcastState()
 
   const shadow: ShadowState = { ...state.shadow }
   const result: CloudSyncResult = { pushed: 0, pulled: 0, deleted: 0, skipped: 0, conflicts: 0 }
   let appliedRemoteChanges = false
+  let pulledShadow: ShadowState | undefined
+  let databaseClient: SyncDatabaseClient | undefined
 
   try {
-    const { client, syncKey } = await openVerifiedClient()
-    try {
-      const remoteRows = await fetchRemoteRows(client)
-      const localRecords = collectLocalRecords(syncKey)
-      const localEntries: LocalSyncEntry[] = [...localRecords.values()].map(
-        ({ recordId, kind, hash }) => ({ recordId, kind, hash })
-      )
-      const remoteEntries: RemoteSyncEntry[] = [...remoteRows.values()].map(
-        ({ recordId, kind, updatedAt, deleted }) => ({ recordId, kind, updatedAt, deleted })
-      )
-      const plan = planMerge(localEntries, remoteEntries, shadow)
-      result.conflicts = plan.conflicts
+    let syncKey: string
+    let remoteRows: Map<string, RemoteRow>
+    let repo: GitHubSyncRepository | undefined
+    let needsKey = false
+    let skipped = new Set<string>()
+    if (github) {
+      const githubState = state as GitHubSyncPersistent
+      repo = githubRepository(githubState)
+      needsKey = (await repo.inspect()).needsKey
+      syncKey = (await recoverGitHubRotation(repo, githubState)) ?? ''
+      if (!syncKey) throw new GitHubSyncError('请先配置同步密钥。')
+      if (!needsKey && githubState.commitSha) throw new GitHubSyncError('仓库的同步密钥校验文件已丢失，请恢复同步目录。')
+      await repo.verifyKey(syncKey)
+      const read = await repo.readRecords(syncKey)
+      remoteRows = read.rows
+      skipped = read.skipped
+      result.skipped = skipped.size
+    } else {
+      const connection = await openVerifiedClient()
+      databaseClient = connection.client
+      syncKey = connection.syncKey
+      remoteRows = await fetchRemoteRows(databaseClient)
+    }
+    const pending = new Map<string, SyncRecordEnvelope>()
+    const pushRecord = async (id: string, kind: SyncRecordKind, envelope: SyncRecordEnvelope, time: number, deleted: boolean) => {
+      if (repo) pending.set(id, envelope)
+      else if (databaseClient) await upsertRemoteRecord(databaseClient, id, kind, envelope, time, deleted)
+    }
+    const localRecords = collectLocalRecords(syncKey)
+    for (const id of skipped) localRecords.delete(id)
+    const localEntries: LocalSyncEntry[] = [...localRecords.values()].map(
+      ({ recordId, kind, hash }) => ({ recordId, kind, hash })
+    )
+    const remoteEntries: RemoteSyncEntry[] = [...remoteRows.values()].map(
+      ({ recordId, kind, updatedAt, deleted }) => ({ recordId, kind, updatedAt, deleted })
+    )
+    const plan = planMerge(localEntries, remoteEntries, shadow)
+    result.conflicts = plan.conflicts
 
-      // 1. 远端删除墓碑：先删主机，再删凭证（避免主机引用悬空窗口期被使用）
-      for (const action of [...plan.pullDelete].sort((a) => (a.kind === 'host' ? -1 : 1))) {
-        try {
-          if (action.kind === 'host') deleteHostForSync(action.recordId.slice('host:'.length))
-          else if (action.kind === 'password') {
-            deletePasswordForSync(action.recordId.slice('password:'.length))
-          } else deleteKeyForSync(action.recordId.slice('key:'.length))
-          markDeleted(shadow, action.recordId, remoteRows.get(action.recordId)?.updatedAt ?? 0)
-          result.deleted += 1
-          appliedRemoteChanges = true
-        } catch (error) {
-          console.error('[cloud-sync] 删除本地记录失败', action.recordId, error)
-          result.skipped += 1
-        }
+    // 1. 远端删除墓碑：先删主机，再删凭证（避免主机引用悬空窗口期被使用）
+    for (const action of [...plan.pullDelete].sort((a) => (a.kind === 'host' ? -1 : 1))) {
+      try {
+        if (action.kind === 'host') deleteHostForSync(action.recordId.slice('host:'.length))
+        else if (action.kind === 'password') {
+          deletePasswordForSync(action.recordId.slice('password:'.length))
+        } else deleteKeyForSync(action.recordId.slice('key:'.length))
+        markDeleted(shadow, action.recordId, remoteRows.get(action.recordId)?.updatedAt ?? 0)
+        result.deleted += 1
+        appliedRemoteChanges = true
+      } catch (error) {
+        console.error('[cloud-sync] 删除本地记录失败', action.recordId)
+        result.skipped += 1
       }
+    }
 
-      // 2. 拉取应用：先凭证后主机，保证主机引用可解析
-      const pullOrder = (kind: SyncRecordKind): number =>
-        kind === 'password' ? 0 : kind === 'key' ? 1 : 2
-      for (const action of [...plan.pull].sort((a, b) => pullOrder(a.kind) - pullOrder(b.kind))) {
-        const row = remoteRows.get(action.recordId)
-        if (!row) continue
-        try {
-          const payload = await decryptSyncRecord(action.recordId, action.kind, row.envelope, syncKey)
-          if (action.kind === 'password') {
-            const entry = asSyncPassword(payload.data)
-            if (!entry) throw new Error('密码记录无效')
-            upsertPasswordForSync(entry)
-            markPulled(shadow, action.recordId, hashRecordData(entry, syncKey), row.updatedAt)
-          } else if (action.kind === 'key') {
-            const entry = asSyncKey(payload.data)
-            if (!entry) throw new Error('密钥记录无效')
-            await upsertKeyForSync(entry)
-            markPulled(shadow, action.recordId, hashRecordData(entry, syncKey), row.updatedAt)
-          } else {
-            const host = asSyncHost(payload.data)
-            if (!host) throw new Error('主机记录无效')
-            upsertHostForSync(host)
-            markPulled(shadow, action.recordId, hashRecordData(host, syncKey), row.updatedAt)
-          }
-          result.pulled += 1
-          appliedRemoteChanges = true
-        } catch (error) {
-          // 解密失败（密钥错误 / 记录被篡改）或校验失败：跳过该记录
-          console.error('[cloud-sync] 拉取记录失败', action.recordId, error)
-          result.skipped += 1
+    // 2. 拉取应用：先凭证后主机，保证主机引用可解析
+    const pullOrder = (kind: SyncRecordKind): number =>
+      kind === 'password' ? 0 : kind === 'key' ? 1 : 2
+    for (const action of [...plan.pull].sort((a, b) => pullOrder(a.kind) - pullOrder(b.kind))) {
+      const row = remoteRows.get(action.recordId)
+      if (!row) continue
+      try {
+        const payload = await decryptSyncRecord(action.recordId, action.kind, row.envelope, syncKey)
+        if (action.kind === 'password') {
+          const entry = asSyncPassword(payload.data)
+          if (!entry || `password:${entry.id}` !== action.recordId) throw new Error('密码记录无效')
+          upsertPasswordForSync(entry)
+          markPulled(shadow, action.recordId, hashRecordData(entry, syncKey), row.updatedAt)
+        } else if (action.kind === 'key') {
+          const entry = asSyncKey(payload.data)
+          if (!entry || `key:${entry.id}` !== action.recordId) throw new Error('密钥记录无效')
+          await upsertKeyForSync(entry)
+          markPulled(shadow, action.recordId, hashRecordData(entry, syncKey), row.updatedAt)
+        } else {
+          const host = asSyncHost(payload.data)
+          if (!host || `host:${host.id}` !== action.recordId) throw new Error('主机记录无效')
+          upsertHostForSync(host)
+          markPulled(shadow, action.recordId, hashRecordData(host, syncKey), row.updatedAt)
         }
+        result.pulled += 1
+        appliedRemoteChanges = true
+      } catch (error) {
+        // 解密失败（密钥错误 / 记录被篡改）或校验失败：跳过该记录
+        console.error('[cloud-sync] 拉取记录失败', action.recordId)
+        result.skipped += 1
       }
+    }
 
-      // 3. 推送：本地新增 / 变更的记录加密上传
-      const now = Date.now()
-      for (const action of plan.push) {
-        const record = localRecords.get(action.recordId)
-        if (!record) continue
-        try {
-          const envelope = await encryptSyncRecord(
-            action.recordId,
-            action.kind,
-            { updatedAt: now, data: record.data },
-            syncKey
-          )
-          await upsertRemoteRecord(client, action.recordId, action.kind, envelope, now, false)
-          markPushed(shadow, action.recordId, record.hash, now, false)
-          result.pushed += 1
-        } catch (error) {
-          console.error('[cloud-sync] 推送记录失败', action.recordId, error)
-          result.skipped += 1
-        }
+    pulledShadow = { ...shadow }
+    // 3. 推送：本地新增 / 变更的记录加密上传
+    const now = Date.now()
+    for (const action of plan.push) {
+      const record = localRecords.get(action.recordId)
+      if (!record) continue
+      try {
+        const envelope = await encryptSyncRecord(
+          action.recordId,
+          action.kind,
+          { updatedAt: now, data: record.data },
+          syncKey
+        )
+        await pushRecord(action.recordId, action.kind, envelope, now, false)
+        markPushed(shadow, action.recordId, record.hash, now, false)
+        result.pushed += 1
+      } catch (error) {
+        console.error('[cloud-sync] 推送记录失败', action.recordId)
+        result.skipped += 1
       }
+    }
 
-      // 4. 本地删除：上传墓碑
-      for (const action of plan.pushTombstone) {
-        try {
-          const envelope = await encryptSyncRecord(
-            action.recordId,
-            action.kind,
-            { updatedAt: now, data: null },
-            syncKey
-          )
-          await upsertRemoteRecord(client, action.recordId, action.kind, envelope, now, true)
-          markPushed(shadow, action.recordId, '', now, true)
-          result.pushed += 1
-        } catch (error) {
-          console.error('[cloud-sync] 推送墓碑失败', action.recordId, error)
-          result.skipped += 1
-        }
+    // 4. 本地删除：上传墓碑
+    for (const action of plan.pushTombstone) {
+      try {
+        const envelope = await encryptSyncRecord(
+          action.recordId,
+          action.kind,
+          { updatedAt: now, data: null },
+          syncKey
+        )
+        await pushRecord(action.recordId, action.kind, envelope, now, true)
+        markPushed(shadow, action.recordId, '', now, true)
+        result.pushed += 1
+      } catch (error) {
+        console.error('[cloud-sync] 推送墓碑失败', action.recordId)
+        result.skipped += 1
       }
+    }
 
-      // 5. 清理双方均已不存在的 shadow 残留
-      for (const recordId of plan.prune) delete shadow[recordId]
+    // 5. 清理双方均已不存在的 shadow 残留
+    for (const recordId of plan.prune) if (!skipped.has(recordId)) delete shadow[recordId]
 
-      store.set('shadow', shadow)
-      store.set('lastSyncAt', now)
-      store.set('lastResult', result)
-    } finally {
-      await client.end().catch(() => undefined)
+    if (repo) {
+      const keyCheck = needsKey ? undefined : await makeGitHubKeyCheck(syncKey)
+      await repo.write(pending, keyCheck)
+      githubNeedsKey = true
+      store.set('github', { ...gitHubState(), shadow, ...(result.skipped ? {} : { lastSyncAt: now }), lastResult: result, commitSha: repo.commitSha })
+    } else {
+      saveDatabase(type, { shadow, lastSyncAt: now, lastResult: result })
     }
   } catch (error) {
-    const classified = classifyError(error)
-    // 原始错误只进主进程日志；渲染端按 errorCode 展示友好文案
-    console.error('[cloud-sync]', classified.message)
-    lastError = { code: classified.code, message: classified.message }
+    if (github) {
+      githubError = (result.pulled || result.deleted ? '已应用拉取的记录。' : '') + githubMessage(error)
+      if (pulledShadow) {
+        store.set('github', { ...gitHubState(), shadow: pulledShadow, lastResult: { ...result, pushed: 0 } })
+      }
+    } else {
+      const classified = classifyError(error)
+      console.error('[cloud-sync]', classified.message)
+      databaseErrors[type] = { code: classified.code, message: classified.message }
+    }
   } finally {
+    await databaseClient?.end().catch(() => undefined)
     syncing = false
+    githubSyncing = false
     broadcastState()
     if (appliedRemoteChanges) broadcastApplied()
   }
-  return lastError?.message ?? null
+  return (github ? githubError : databaseErrors[type]?.message) ?? null
 }
 
 /** 本地主机 / 凭证变更后防抖触发同步（仅启用时生效） */
 export function notifyLocalChange(): void {
-  if (!persisted().enabled) return
+  if (!(activeBackend() === 'github' ? gitHubState().enabled : persisted().enabled)) return
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => {
     debounceTimer = null
@@ -664,7 +858,6 @@ export function notifyLocalChange(): void {
 
 /** 初始化云同步：启用状态下启动时同步一次并定时拉取 */
 export function initCloudSync(): void {
-  if (!persisted().enabled) return
   const startup = setTimeout(() => void syncNow(), STARTUP_SYNC_DELAY_MS)
   startup.unref()
   const interval = setInterval(() => void syncNow(), AUTO_SYNC_INTERVAL_MS)
@@ -676,151 +869,376 @@ function errorMessage(error: unknown): string {
 }
 
 /** 注册云同步 IPC（白名单：状态、连接、密钥、启停、同步、清空） */
-export function registerCloudSyncIpc(): void {
-  ipcMain.handle(IPC.CloudSyncGetState, () => currentState())
+async function makeGitHubKeyCheck(key: string): Promise<SyncRecordEnvelope> {
+  return encryptSyncRecord(gitHubKeyCheckId, 'key', { updatedAt: Date.now(), data: gitHubKeyCheckId }, key)
+}
 
-  ipcMain.handle(IPC.CloudSyncGetConnection, (): CloudSyncConnectionView | null => {
-    const connection = persisted().connection
+async function recoverGitHubRotation(repo: GitHubSyncRepository, state: GitHubSyncPersistent): Promise<string | null> {
+  const previous = decryptBlob(state.syncKeyBlob)
+  if (!state.rotationKeyBlob) return previous
+  const pending = decryptBlob(state.rotationKeyBlob)
+  const { rotationKeyBlob, ...clean } = state
+  if (pending) {
+    try {
+      await repo.verifyKey(pending)
+      store.set('github', { ...clean, syncKeyBlob: rotationKeyBlob })
+      githubGeneratedKey = pending
+      return pending
+    } catch (error) {
+      if (!previous) throw error
+      await repo.verifyKey(previous)
+    }
+  }
+  store.set('github', clean)
+  return previous
+}
+
+function cancelQueuedSync(): void {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = null
+}
+
+function switchBackend(backend: CloudSyncBackend): void {
+  cancelQueuedSync()
+  store.set('activeBackend', backend)
+}
+
+async function runGitHubAction(input: GitHubSyncAction): Promise<GitHubSyncResponse> {
+  const reply = (error?: string, key?: string): GitHubSyncResponse => ({ view: githubView(), error, key })
+  if (!input || input.action === 'state') return reply()
+  if (input.action === 'copy' || input.action === 'discard') {
+    if (input.action === 'copy') {
+      if (!githubGeneratedKey) return reply('没有可复制的新同步密钥。')
+      try { clipboard.writeText(githubGeneratedKey) } catch { return reply('复制失败，请重试。') }
+    }
+    githubGeneratedKey = null
+    return reply()
+  }
+  if (githubBusy || databaseBusy || githubSyncing || syncing) return reply('同步操作正在执行，请稍后再试。')
+  githubBusy = true
+  broadcastState()
+  try {
+    const state = gitHubState()
+    if (input.action === 'clear-connection') {
+      if (state.rotationKeyBlob) return reply('密钥更换尚未完成，请先恢复同步。')
+      if (activeBackend() === 'github') cancelQueuedSync()
+      store.set('github', { enabled: false, shadow: {}, syncKeyBlob: state.syncKeyBlob })
+      githubNeedsKey = null
+      githubGeneratedKey = null
+      githubError = undefined
+      return reply()
+    }
+    if (input.action === 'test') {
+      const owner = typeof input.owner === 'string' ? input.owner.trim() : ''
+      const repository = typeof input.repository === 'string' ? input.repository.trim() : ''
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(owner) || !/^[a-zA-Z0-9_.-]{1,100}$/.test(repository) || /^\.{1,2}$/.test(repository)) {
+        return reply('请填写有效的仓库所有者和名称。')
+      }
+      const sameRepository = state.connection?.owner.toLowerCase() === owner.toLowerCase() && state.connection?.repository.toLowerCase() === repository.toLowerCase()
+      if (!sameRepository && state.enabled && activeBackend() === 'github') return reply('请先关闭同步，再更换仓库。')
+      const enteredToken = typeof input.token === 'string' ? input.token.trim() : ''
+      const token = enteredToken || (sameRepository ? decryptBlob(state.connection?.tokenBlob) : null)
+      if (!token || token.length > 512 || !/^[a-zA-Z0-9_]+$/.test(token)) return reply('请填写有效的 GitHub 访问令牌。')
+      const repo = new GitHubSyncRepository({ owner, repository }, token)
+      const { needsKey } = await repo.inspect(true)
+      await repo.testWrite()
+      const connection = { owner, repository, tokenBlob: sealSecret(token) }
+      store.set('github', sameRepository ? { ...state, connection } : {
+        shadow: {}, enabled: false, connection, syncKeyBlob: state.connection ? undefined : state.syncKeyBlob
+      })
+      if (!sameRepository) githubGeneratedKey = null
+      githubNeedsKey = needsKey
+      githubError = undefined
+      return reply()
+    }
+    if (input.action === 'activate-database') {
+      const type = databaseType(input.type)
+      const db = persisted(type)
+      if (!db.connection || !db.syncKeyBlob) return reply('请先测试数据库连接并配置同步密钥。')
+      const { client } = await openVerifiedClient(type, true)
+      await client.end().catch(() => undefined)
+      store.set('activeDatabase', type)
+      switchBackend('database')
+      saveDatabase(type, { enabled: true })
+      return reply((await syncNow(true)) ?? undefined)
+    }
+    if (input.action === 'stop') {
+      if (activeBackend() !== 'github') return reply('当前未使用 GitHub 同步。')
+      cancelQueuedSync()
+      store.set('github', { ...state, enabled: false })
+      githubError = undefined
+      return reply()
+    }
+    if (input.action === 'start' && activeBackend() === 'github' && state.enabled) {
+      const error = await syncNow(true)
+      return reply(error ?? undefined, githubGeneratedKey ?? undefined)
+    }
+    if (!['import', 'start', 'clear', 'rotate'].includes(input.action)) return reply('无法识别同步操作。')
+    if ((input.action === 'clear' || input.action === 'rotate') && activeBackend() !== 'github') return reply('请先应用 GitHub 同步配置。')
+    const repo = githubRepository(state)
+    const { needsKey } = await repo.inspect()
+    githubNeedsKey = needsKey
+    if (input.action === 'import') {
+      if (!needsKey) return reply('该仓库尚未初始化，可直接同步并生成密钥。')
+      const importedKey = typeof input.key === 'string' ? input.key.trim() : ''
+      if (importedKey.length < 12 || importedKey.length > 256) return reply('请输入有效的同步密钥。')
+      await repo.verifyKey(importedKey)
+      const previousKey = decryptBlob(state.syncKeyBlob)
+      const sameKey = previousKey === importedKey
+      const { rotationKeyBlob: _pending, ...current } = state
+      store.set('github', { ...current, syncKeyBlob: sealSecret(importedKey), shadow: sameKey ? state.shadow : {} })
+      githubError = undefined
+      return reply()
+    }
+    const existing = await recoverGitHubRotation(repo, state)
+    if (!needsKey && state.commitSha) return reply('仓库的同步密钥校验文件已丢失，请恢复同步目录。')
+    if (input.action === 'start') {
+      if (needsKey && !existing) return reply('仓库已有同步数据，请先导入原同步密钥。')
+      await repo.testWrite()
+      if (existing) await repo.verifyKey(existing)
+      const created = existing ? undefined : generateSyncKey()
+      const current = gitHubState()
+      store.set('github', { ...current, enabled: true, syncKeyBlob: created ? sealSecret(created) : current.syncKeyBlob })
+      if (created) githubGeneratedKey = created
+      switchBackend('github')
+      const error = await syncNow(true)
+      return reply(error ?? undefined, created ?? githubGeneratedKey ?? undefined)
+    }
+    if (!existing || !needsKey) return reply('请先完成首次同步。')
+    await repo.verifyKey(existing)
+    if (input.action === 'clear') {
+      cancelQueuedSync()
+      // 先停用，避免远端清空成功但响应丢失时自动重新上传。
+      store.set('github', { ...gitHubState(), enabled: false })
+      await repo.write(new Map(), await makeGitHubKeyCheck(existing), true)
+      store.set('github', { ...gitHubState(), shadow: {}, lastSyncAt: undefined, lastResult: undefined, commitSha: repo.commitSha })
+      githubError = undefined
+      return reply()
+    }
+    if (input.action === 'rotate') {
+      const nextKey = generateSyncKey()
+      const { rows, skipped } = await repo.readRecords(existing)
+      if (skipped.size) return reply('仓库中有无法解密的记录，请修复后再更换同步密钥。')
+      const rewritten = new Map<string, SyncRecordEnvelope>()
+      for (const row of rows.values()) {
+        const payload = await decryptSyncRecord(row.recordId, row.kind, row.envelope, existing)
+        rewritten.set(row.recordId, await encryptSyncRecord(row.recordId, row.kind, payload, nextKey))
+      }
+      const nextBlob = sealSecret(nextKey)
+      store.set('github', { ...gitHubState(), rotationKeyBlob: nextBlob })
+      await repo.write(rewritten, await makeGitHubKeyCheck(nextKey))
+      const { rotationKeyBlob: _pending, ...current } = gitHubState()
+      const shadow: ShadowState = { ...current.shadow }
+      for (const record of collectLocalRecords(existing).values()) {
+        const entry = shadow[record.recordId]
+        if (entry?.hash === record.hash) shadow[record.recordId] = { ...entry, hash: hashRecordData(record.data, nextKey) }
+      }
+      store.set('github', { ...current, syncKeyBlob: nextBlob, shadow, commitSha: repo.commitSha })
+      githubGeneratedKey = nextKey
+      githubError = undefined
+      return reply(undefined, nextKey)
+    }
+    return reply()
+  } catch (error) {
+    const message = input.action === 'activate-database' ? '数据库连接或密钥校验失败，请检查配置。' : githubMessage(error)
+    return reply(message)
+  } finally {
+    githubBusy = false
+    broadcastState()
+  }
+}
+
+export function registerCloudSyncIpc(): void {
+  ipcMain.handle(IPC.GitHubSyncAction, (_event, input: GitHubSyncAction) => runGitHubAction(input))
+  ipcMain.handle(IPC.CloudSyncGetState, (_e, type?: CloudSyncDatabaseType) => currentState(type === undefined ? activeDatabase() : databaseType(type)))
+
+  ipcMain.handle(IPC.CloudSyncGetConnection, (_e, type?: CloudSyncDatabaseType): CloudSyncConnectionView | null => {
+    const connection = persisted(databaseType(type)).connection
     if (!connection) return null
-    const { passwordBlob: _passwordBlob, ...view } = connection
-    return view
+    const { host, port, database, user } = connection
+    return { host, port, database, user }
   })
 
-  ipcMain.handle(
-    IPC.CloudSyncSaveConnection,
-    (_e, input: CloudSyncConnectionInput): string | null => {
-      const normalized = normalizeConnectionInput(input)
-      if (typeof normalized === 'string') return normalized
-      const previous = persisted().connection
-      const password = typeof input.password === 'string' ? input.password : ''
-      const passwordBlob = password
-        ? safeStorage.encryptString(password).toString('base64')
-        : previous?.passwordBlob
-      if (!passwordBlob) return '请填写数据库密码'
-      store.set('connection', { ...normalized, passwordBlob })
-      // 连接目标变化后 shadow 不再可信，下一次同步按全新合并重新建立
-      if (
-        !previous ||
-        previous.host !== normalized.host ||
-        previous.port !== normalized.port ||
-        previous.database !== normalized.database ||
-        previous.user !== normalized.user
-      ) {
-        store.set('shadow', {})
-      }
-      broadcastState()
-      return null
+  ipcMain.handle(IPC.CloudSyncClearConnection, (_e, type: CloudSyncDatabaseType): string | null => {
+    if (type !== 'postgresql' && type !== 'mysql') return '无效的数据库类型'
+    if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
+    const state = persisted(type)
+    if (isActiveDatabase(type)) cancelQueuedSync()
+    const cleared = { enabled: false, shadow: {} }
+    if (type === 'mysql') {
+      store.set('mysql', { ...cleared, syncKeyBlob: state.syncKeyBlob })
+    } else {
+      const { connection, lastSyncAt, lastResult, ...rest } = store.store
+      store.store = { ...rest, ...cleared }
     }
-  )
+    delete pendingDatabaseKeys[type]
+    delete databaseErrors[type]
+    broadcastState()
+    return null
+  })
 
   ipcMain.handle(
     IPC.CloudSyncTestConnection,
     async (_e, input: CloudSyncConnectionInput): Promise<string | null> => {
+      if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
       const normalized = normalizeConnectionInput(input)
       if (typeof normalized === 'string') return normalized
-      const password =
-        typeof input.password === 'string' && input.password
-          ? input.password
-          : decryptBlob(persisted().connection?.passwordBlob)
-      if (password === null) return '请填写数据库密码'
+      const type = databaseType(input.type)
+      const state = persisted(type)
+      const previous = state.connection
+      const sameTarget = previous?.host === normalized.host && previous.port === normalized.port &&
+        previous.database === normalized.database && previous.user === normalized.user
+      if (!sameTarget && state.enabled && isActiveDatabase(type)) return '请先关闭同步，再更换数据库连接。'
+      const enteredPassword = typeof input.password === 'string' ? input.password : ''
+      const savedPasswordBlob = sameTarget ? previous?.passwordBlob : undefined
+      const password = enteredPassword || decryptBlob(savedPasswordBlob)
+      if (!password) return '请填写数据库密码'
+      databaseBusy = true
       try {
-        const client = await connectWith(normalized, password)
+        const passwordBlob = !enteredPassword && savedPasswordBlob ? savedPasswordBlob : sealSecret(password)
+        const client = await connectWith({ ...normalized, type }, password)
         try {
           await ensureSchema(client)
         } finally {
           await client.end().catch(() => undefined)
         }
+        const connection = { ...normalized, passwordBlob }
+        if (sameTarget) {
+          saveDatabase(type, { connection })
+        } else {
+          const reset = { enabled: false, shadow: {}, connection }
+          if (type === 'mysql') {
+            store.set('mysql', { ...reset, syncKeyBlob: state.syncKeyBlob })
+          } else {
+            const { lastSyncAt, lastResult, ...rest } = store.store
+            store.store = { ...rest, ...reset }
+          }
+          delete databaseErrors[type]
+        }
         return null
       } catch (error) {
-        console.error('[cloud-sync] 测试连接失败', error)
         return errorMessage(error)
+      } finally {
+        databaseBusy = false
+        broadcastState()
       }
     }
   )
 
-  ipcMain.handle(IPC.CloudSyncGenerateKey, async (): Promise<CloudSyncGenerateKeyResult> => {
-    const syncKey = generateSyncKey()
-    store.set('syncKeyBlob', safeStorage.encryptString(syncKey).toString('base64'))
-    pendingGeneratedSyncKey = syncKey
-    store.set('shadow', {})
-    broadcastState()
-    // 更换密钥后云端旧密文不可用：在线时直接清空并全量重写
-    const state = persisted()
-    if (state.enabled && state.connection) {
-      try {
-        const { client } = await openVerifiedClient()
+  ipcMain.handle(IPC.CloudSyncGenerateKey, async (_e, selected?: CloudSyncDatabaseType): Promise<CloudSyncGenerateKeyResult> => {
+    const type = databaseType(selected)
+    if (databaseBusy || githubBusy || syncing || githubSyncing) return { key: '', copyAvailable: false, error: '请等待当前同步操作完成' }
+    databaseBusy = true
+    try {
+      const syncKey = generateSyncKey()
+      saveDatabase(type, { syncKeyBlob: safeStorage.encryptString(syncKey).toString('base64'), shadow: {} })
+      pendingDatabaseKeys[type] = syncKey
+      broadcastState()
+      // 更换密钥后云端旧密文不可用：在线时直接清空并全量重写
+      const state = persisted(type)
+      if (isActiveDatabase(type) && state.enabled && state.connection) {
         try {
-          await deleteAllRemoteRecords(client)
-        } finally {
-          await client.end().catch(() => undefined)
+          const { client } = await openVerifiedClient()
+          try {
+            await deleteAllRemoteRecords(client)
+          } finally {
+            await client.end().catch(() => undefined)
+          }
+          return { key: syncKey, copyAvailable: true, error: await syncNow(true) }
+        } catch (error) {
+          console.error('[cloud-sync] 重置云端数据失败', error)
+          return { key: syncKey, copyAvailable: true, error: errorMessage(error) }
         }
-        return { key: syncKey, copyAvailable: true, error: await syncNow() }
-      } catch (error) {
-        console.error('[cloud-sync] 重置云端数据失败', error)
-        return { key: syncKey, copyAvailable: true, error: errorMessage(error) }
       }
+      return { key: syncKey, copyAvailable: true, error: null }
+    } finally {
+      databaseBusy = false
     }
-    return { key: syncKey, copyAvailable: true, error: null }
   })
 
-  ipcMain.handle(IPC.CloudSyncCopyGeneratedKey, (): boolean => {
+  ipcMain.handle(IPC.CloudSyncCopyGeneratedKey, (_e, selected?: CloudSyncDatabaseType): boolean => {
+    const type = databaseType(selected)
+    const pendingGeneratedSyncKey = pendingDatabaseKeys[type]
     if (!pendingGeneratedSyncKey) return false
     try {
       clipboard.writeText(pendingGeneratedSyncKey)
-      pendingGeneratedSyncKey = null
+      delete pendingDatabaseKeys[type]
       return true
     } catch {
       return false
     }
   })
 
-  ipcMain.handle(IPC.CloudSyncSetKey, async (_e, key: string): Promise<string | null> => {
-    if (typeof key !== 'string' || key.trim().length < 12) return '同步密钥无效'
-    const syncKey = key.trim()
-    pendingGeneratedSyncKey = null
-    const state = persisted()
-    // 云端已有数据时先校验密钥可解密，避免错误密钥污染云端
-    if (state.connection) {
-      const password = decryptBlob(state.connection.passwordBlob)
-      if (password !== null) {
-        try {
-          const client = await connectWith(state.connection, password)
+  ipcMain.handle(IPC.CloudSyncSetKey, async (_e, key: string, selected?: CloudSyncDatabaseType): Promise<string | null> => {
+    const type = databaseType(selected)
+    if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
+    databaseBusy = true
+    try {
+      if (typeof key !== 'string' || key.trim().length < 12) return '同步密钥无效'
+      const syncKey = key.trim()
+      delete pendingDatabaseKeys[type]
+      const state = persisted(type)
+      // 云端已有数据时先校验密钥可解密，避免错误密钥污染云端
+      if (state.connection) {
+        const password = decryptBlob(state.connection.passwordBlob)
+        if (password !== null) {
           try {
-            await ensureSchema(client)
-            if (!(await verifyKeyAgainstRemote(client, syncKey))) return SYNC_KEY_ERROR
-          } finally {
-            await client.end().catch(() => undefined)
+            const client = await connectWith({ ...state.connection, type }, password)
+            try {
+              await ensureSchema(client)
+              if (!(await verifyKeyAgainstRemote(client, syncKey))) return SYNC_KEY_ERROR
+            } finally {
+              await client.end().catch(() => undefined)
+            }
+          } catch (error) {
+            console.error('[cloud-sync] 校验同步密钥失败', error)
+            return errorMessage(error)
           }
-        } catch (error) {
-          console.error('[cloud-sync] 校验同步密钥失败', error)
-          return errorMessage(error)
         }
       }
-    }
-    store.set('syncKeyBlob', safeStorage.encryptString(syncKey).toString('base64'))
-    store.set('shadow', {})
-    broadcastState()
-    return null
-  })
-
-  ipcMain.handle(IPC.CloudSyncSetEnabled, async (_e, enabled: boolean): Promise<string | null> => {
-    if (enabled) {
-      const state = persisted()
-      if (!state.connection) return '请先保存数据库连接参数'
-      if (!state.syncKeyBlob) return '请先生成或填写同步密钥'
-      store.set('enabled', true)
+      saveDatabase(type, { syncKeyBlob: safeStorage.encryptString(syncKey).toString('base64'), shadow: {} })
       broadcastState()
-      return await syncNow()
+      return null
+    } finally {
+      databaseBusy = false
     }
-    store.set('enabled', false)
-    lastError = undefined
+  })
+
+  ipcMain.handle(IPC.CloudSyncSetEnabled, async (_e, enabled: boolean, selected?: CloudSyncDatabaseType): Promise<string | null> => {
+    const type = databaseType(selected)
+    if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
+    if (enabled) {
+      if (!isActiveDatabase(type)) return '请先应用数据库同步配置'
+      const state = persisted(type)
+      if (!state.connection) return '请先测试数据库连接'
+      if (!state.syncKeyBlob) return '请先生成或填写同步密钥'
+      databaseBusy = true
+      try {
+        const { client } = await openVerifiedClient(type, true)
+        await client.end().catch(() => undefined)
+        saveDatabase(type, { enabled: true })
+        broadcastState()
+        return await syncNow(true)
+      } catch (error) {
+        return errorMessage(error)
+      } finally {
+        databaseBusy = false
+        broadcastState()
+      }
+    }
+    if (!isActiveDatabase(type)) return '请先应用数据库同步配置'
+    saveDatabase(type, { enabled: false })
+    delete databaseErrors[type]
     broadcastState()
     return null
   })
 
-  ipcMain.handle(IPC.CloudSyncSyncNow, () => syncNow())
+  ipcMain.handle(IPC.CloudSyncSyncNow, (_e, type?: CloudSyncDatabaseType) => isActiveDatabase(databaseType(type)) ? syncNow() : '请先应用数据库同步配置')
 
-  ipcMain.handle(IPC.CloudSyncClearRemote, async (): Promise<string | null> => {
+  ipcMain.handle(IPC.CloudSyncClearRemote, async (_e, selected?: CloudSyncDatabaseType): Promise<string | null> => {
+    const type = databaseType(selected)
+    if (!isActiveDatabase(type) || databaseBusy || syncing || githubBusy || githubSyncing) return '当前无法清空数据库同步数据'
+    databaseBusy = true
     try {
       const { client } = await openVerifiedClient()
       try {
@@ -828,13 +1246,15 @@ export function registerCloudSyncIpc(): void {
       } finally {
         await client.end().catch(() => undefined)
       }
-      store.set('shadow', {})
+      saveDatabase(type, { shadow: {} })
       broadcastState()
       return null
     } catch (error) {
       const classified = classifyError(error)
       console.error('[cloud-sync] 清空云端数据失败', classified.message)
       return classified.message
+    } finally {
+      databaseBusy = false
     }
   })
 }

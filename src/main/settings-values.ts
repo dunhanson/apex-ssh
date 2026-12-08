@@ -9,6 +9,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   copyOnSelect: false,
   confirmMultilinePaste: true,
   language: 'system',
+  theme: 'system',
   showSessionInfoBar: true,
   compactMode: false,
   interfaceAnimations: true,
@@ -107,6 +108,7 @@ export function normalizeSettings(candidate: Partial<AppSettings>): AppSettings 
         ? candidate.confirmMultilinePaste
         : DEFAULT_SETTINGS.confirmMultilinePaste,
     language,
+    theme: candidate.theme === 'light' || candidate.theme === 'dark' ? candidate.theme : DEFAULT_SETTINGS.theme,
     compactMode: typeof candidate.compactMode === 'boolean' ? candidate.compactMode : false,
     interfaceAnimations: typeof candidate.interfaceAnimations === 'boolean' ? candidate.interfaceAnimations : true,
     showTransferProgress: typeof candidate.showTransferProgress === 'boolean' ? candidate.showTransferProgress : true,

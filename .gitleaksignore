@@ -1,0 +1,2 @@
+# 本地同步回归用来验证拒绝错误密钥的固定测试值。
+7eb8feccd2a8ccb22d5ee26f3d8130951d5cbfaf:scripts/验证GitHub同步.cjs:generic-api-key:139

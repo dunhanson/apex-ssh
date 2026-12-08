@@ -37,3 +37,8 @@ overrides:
   brace-expansion@>=5.0.0 <5.0.12: 5.0.12
   ejs@<3.1.10: ^3.1.10
   semver@>=2.0.0-alpha <5.7.2: ^5.7.2
+  # 修复打包工具的间接依赖审计告警
+  builder-util>cross-spawn: 7.1.1
+  '@malept/cross-spawn-promise>cross-spawn': 7.1.1
+  app-builder-lib>tar: 8.0.2
+  node-gyp>tar: 8.0.2

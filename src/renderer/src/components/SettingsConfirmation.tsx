@@ -4,7 +4,7 @@ import { AlertDialog } from 'radix-ui'
 import { Button } from '@/components/ui/button'
 
 export function SettingsConfirmation({
-  open, onOpenChange, title, description, action, busy, onConfirm
+  open, onOpenChange, title, description, action, busy, onConfirm, destructive = true
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -12,6 +12,7 @@ export function SettingsConfirmation({
   description: string
   action: string
   busy: boolean
+  destructive?: boolean
   onConfirm: () => void
 }) {
   const { t } = useTranslation()
@@ -31,7 +32,7 @@ export function SettingsConfirmation({
           <AlertDialog.Description>{description}</AlertDialog.Description>
           <div className="settings-confirmation-actions">
             <AlertDialog.Cancel asChild><Button variant="ghost" disabled={busy}>{t('common.cancel')}</Button></AlertDialog.Cancel>
-            <Button variant="danger" disabled={busy} onClick={onConfirm}>{action}</Button>
+            <Button variant={destructive ? "danger" : "solid"} disabled={busy} onClick={onConfirm}>{action}</Button>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>

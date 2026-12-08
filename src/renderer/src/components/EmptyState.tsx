@@ -339,7 +339,7 @@ export function EmptyState({
                     <div
                       key={entry.hostId}
                       data-recent-row
-                      className="group min-h-12 flex items-center gap-1 px-2 py-2 rounded-sm hover:bg-white/[0.03] focus-within:bg-white/[0.03]"
+                      className="group min-h-12 flex items-center gap-1 px-2 py-2 rounded-sm hover:bg-interaction/[0.03] focus-within:bg-interaction/[0.03]"
                     >
                       <ContextMenu>
                         <ContextMenuTrigger asChild>
@@ -405,7 +405,7 @@ export function EmptyState({
           <div
             id="recent-host-description-tooltip"
             role="tooltip"
-            className="fixed z-[120] -translate-y-full w-max max-w-[min(360px,calc(100vw-32px))] px-2.5 py-1.5 border border-white/[0.14] rounded-sm bg-[#111] shadow-[0_8px_28px_rgba(0,0,0,0.55)] pointer-events-none font-sans text-[11px] leading-4 text-body whitespace-normal break-words"
+            className="fixed z-[120] -translate-y-full w-max max-w-[min(360px,calc(100vw-32px))] px-2.5 py-1.5 border border-interaction/[0.14] rounded-sm bg-elevated shadow-[0_8px_28px_rgba(0,0,0,0.55)] pointer-events-none font-sans text-[11px] leading-4 text-body whitespace-normal break-words"
             style={{ left: descriptionTooltip.left, top: descriptionTooltip.top }}
           >
             {descriptionTooltip.text}

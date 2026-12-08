@@ -309,7 +309,7 @@ export function ConnectionDialog({
             {!isEdit && (
               <button
                 type="button"
-                className="w-full flex items-center gap-2 px-3 py-2 border border-dashed border-line-strong rounded-sm text-dim font-mono text-[11px] cursor-pointer outline-none transition-colors hover:border-white/20 hover:text-fg"
+                className="w-full flex items-center gap-2 px-3 py-2 border border-dashed border-line-strong rounded-sm text-dim font-mono text-[11px] cursor-pointer outline-none transition-colors hover:border-interaction/20 hover:text-fg"
                 onClick={openImport}
               >
                 <FileKey className="size-3.5 shrink-0" />
@@ -412,7 +412,7 @@ export function ConnectionDialog({
                         type="button"
                         role="option"
                         aria-selected={group === option}
-                        className="w-full h-8 px-2.5 flex items-center gap-2 text-left font-sans text-[12px] text-dim hover:bg-white/[0.04] hover:text-fg cursor-pointer outline-none"
+                        className="w-full h-8 px-2.5 flex items-center gap-2 text-left font-sans text-[12px] text-dim hover:bg-interaction/[0.04] hover:text-fg cursor-pointer outline-none"
                         onClick={() => {
                           setGroup(option)
                           setGroupOpen(false)
@@ -434,7 +434,7 @@ export function ConnectionDialog({
                 placeholder={t('newConn.descriptionPlaceholder')}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full min-h-[58px] max-h-28 resize-y bg-surface border border-line rounded-sm px-2.5 py-[7px] font-sans text-[12.5px] leading-5 text-fg outline-none transition-colors duration-100 placeholder:text-[#2e2e2e] focus:border-white/20"
+                className="w-full min-h-[58px] max-h-28 resize-y bg-surface border border-line rounded-sm px-2.5 py-[7px] font-sans text-[12.5px] leading-5 text-fg outline-none transition-colors duration-100 placeholder:text-faint focus:border-interaction/20"
               />
             </div>
 
@@ -588,7 +588,7 @@ export function ConnectionDialog({
                 configEntries.map((e) => (
                   <button
                     key={e.alias}
-                    className="w-full flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-white/[0.03] cursor-pointer outline-none text-left"
+                    className="w-full flex items-center gap-2.5 px-2 py-2 rounded-sm hover:bg-interaction/[0.03] cursor-pointer outline-none text-left"
                     onClick={() => applyEntry(e)}
                   >
                     <div className="flex-1 min-w-0">

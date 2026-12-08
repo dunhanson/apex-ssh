@@ -168,6 +168,14 @@ const api: RendererApi = {
     deletePassword: (id: string) => ipcRenderer.invoke(IPC.CredsDeletePassword, id)
   },
 
+  theme: {
+    get: () => ipcRenderer.invoke(IPC.ThemeGet),
+    onChanged: (cb) => {
+      const listener = (_e: IpcRendererEvent, theme: 'light' | 'dark') => cb(theme)
+      ipcRenderer.on(IPC.ThemeChanged, listener)
+      return () => ipcRenderer.removeListener(IPC.ThemeChanged, listener)
+    }
+  },
   settings: {
     get: () => ipcRenderer.invoke(IPC.SettingsGet),
     set: (patch) => ipcRenderer.invoke(IPC.SettingsSet, patch),
@@ -191,18 +199,18 @@ const api: RendererApi = {
   },
 
   cloudSync: {
-    getState: () => ipcRenderer.invoke(IPC.CloudSyncGetState),
-    getConnection: () => ipcRenderer.invoke(IPC.CloudSyncGetConnection),
-    saveConnection: (input: CloudSyncConnectionInput) =>
-      ipcRenderer.invoke(IPC.CloudSyncSaveConnection, input),
+    github: (action) => ipcRenderer.invoke(IPC.GitHubSyncAction, action),
+    getState: (type) => ipcRenderer.invoke(IPC.CloudSyncGetState, type),
+    getConnection: (type) => ipcRenderer.invoke(IPC.CloudSyncGetConnection, type),
+    clearConnection: (type) => ipcRenderer.invoke(IPC.CloudSyncClearConnection, type),
     testConnection: (input: CloudSyncConnectionInput) =>
       ipcRenderer.invoke(IPC.CloudSyncTestConnection, input),
-    generateKey: () => ipcRenderer.invoke(IPC.CloudSyncGenerateKey),
-    copyGeneratedKey: () => ipcRenderer.invoke(IPC.CloudSyncCopyGeneratedKey),
-    setKey: (key: string) => ipcRenderer.invoke(IPC.CloudSyncSetKey, key),
-    setEnabled: (enabled: boolean) => ipcRenderer.invoke(IPC.CloudSyncSetEnabled, enabled),
-    syncNow: () => ipcRenderer.invoke(IPC.CloudSyncSyncNow),
-    clearRemote: () => ipcRenderer.invoke(IPC.CloudSyncClearRemote),
+    generateKey: (type) => ipcRenderer.invoke(IPC.CloudSyncGenerateKey, type),
+    copyGeneratedKey: (type) => ipcRenderer.invoke(IPC.CloudSyncCopyGeneratedKey, type),
+    setKey: (key, type) => ipcRenderer.invoke(IPC.CloudSyncSetKey, key, type),
+    setEnabled: (enabled, type) => ipcRenderer.invoke(IPC.CloudSyncSetEnabled, enabled, type),
+    syncNow: (type) => ipcRenderer.invoke(IPC.CloudSyncSyncNow, type),
+    clearRemote: (type) => ipcRenderer.invoke(IPC.CloudSyncClearRemote, type),
     onStateChanged: (cb) => {
       const listener = (_e: IpcRendererEvent, state: CloudSyncState) => cb(state)
       ipcRenderer.on(IPC.CloudSyncStateChanged, listener)

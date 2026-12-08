@@ -40,8 +40,8 @@ function TabsTrigger({
       data-variant={variant}
       className={cn(
         variant === 'settings'
-          ? 'flex h-[34px] shrink-0 items-center justify-start gap-2 rounded-sm px-2.5 font-sans text-xs text-faint outline-none transition-colors duration-100 hover:bg-white/[0.025] hover:text-dim data-[state=active]:bg-accent data-[state=active]:text-fg [&_svg]:size-3.5 [&_svg]:shrink-0'
-          : 'flex h-7 min-w-0 cursor-pointer items-center justify-center rounded-xs px-3 font-sans text-xs font-medium text-dim outline-none transition-[background-color,color,box-shadow] duration-100 hover:bg-white/[0.035] hover:text-fg focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-accent data-[state=active]:text-fg data-[state=active]:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]',
+          ? 'flex h-[34px] shrink-0 items-center justify-start gap-2 rounded-sm px-2.5 font-sans text-xs text-faint outline-none transition-colors duration-100 hover:bg-interaction/[0.025] hover:text-dim data-[state=active]:bg-accent data-[state=active]:text-fg [&_svg]:size-3.5 [&_svg]:shrink-0'
+          : 'flex h-7 min-w-0 cursor-pointer items-center justify-center rounded-xs px-3 font-sans text-xs font-medium text-dim outline-none transition-[background-color,color,box-shadow] duration-100 hover:bg-interaction/[0.035] hover:text-fg focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-accent data-[state=active]:text-fg data-[state=active]:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-interaction)_8%,transparent)]',
         className
       )}
       {...props}
