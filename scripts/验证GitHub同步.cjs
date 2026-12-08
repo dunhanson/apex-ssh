@@ -136,7 +136,7 @@ async function main() {
 
     const { page: b, app: appB } = await launch('b')
     await connect(b)
-    assert.match((await action(b, { action: 'import', key: 'wrong-key-12345678' })).error, /校验失败/)
+    assert.match((await action(b, { action: 'import', key: 'wrong-key-12345678' })).error, /校验失败/) // gitleaks:allow 用于验证拒绝错误密钥的固定测试值
     assert.equal(fixture.published(), 2)
     await b.getByLabel('密钥内容', { exact: true }).fill(key)
     await button(b, '导入密钥').click()
