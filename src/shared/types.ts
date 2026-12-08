@@ -319,7 +319,7 @@ export interface GitHubSyncView {
 }
 
 export type GitHubSyncAction =
-  | { action: 'state' | 'start' | 'stop' | 'clear' | 'rotate' | 'copy' | 'discard' }
+  | { action: 'state' | 'start' | 'stop' | 'clear' | 'clear-connection' | 'rotate' | 'copy' | 'discard' }
   | { action: 'activate-database'; type?: CloudSyncDatabaseType }
   | { action: 'test'; owner: string; repository: string; token: string }
   | { action: 'import'; key: string }
@@ -463,7 +463,7 @@ export const IPC = {
   GitHubSyncAction: 'cloud-sync:github-action',
   CloudSyncGetState: 'cloud-sync:get-state',
   CloudSyncGetConnection: 'cloud-sync:get-connection',
-  CloudSyncSaveConnection: 'cloud-sync:save-connection',
+  CloudSyncClearConnection: 'cloud-sync:clear-connection',
   CloudSyncTestConnection: 'cloud-sync:test-connection',
   CloudSyncGenerateKey: 'cloud-sync:generate-key',
   CloudSyncCopyGeneratedKey: 'cloud-sync:copy-generated-key',
@@ -643,9 +643,9 @@ export interface RendererApi {
     getState: (type?: CloudSyncDatabaseType) => Promise<CloudSyncState>
     /** 已保存的连接参数（不含密码）；未配置返回 null */
     getConnection: (type?: CloudSyncDatabaseType) => Promise<CloudSyncConnectionView | null>
-    /** 保存连接参数；返回 null 成功，否则错误信息。password 为空沿用已保存密码 */
-    saveConnection: (input: CloudSyncConnectionInput) => Promise<string | null>
-    /** 用给定参数试连并初始化表结构；不落盘，返回 null 成功 */
+    /** 清除本机连接和凭证，停止该连接的同步。 */
+    clearConnection: (type: CloudSyncDatabaseType) => Promise<string | null>
+    /** 用给定参数试连并初始化表结构；成功后才保存连接。 */
     testConnection: (input: CloudSyncConnectionInput) => Promise<string | null>
     /** 生成新的 24 位随机同步密钥并持久化；已启用时会清空云端并全量重写 */
     generateKey: (type?: CloudSyncDatabaseType) => Promise<CloudSyncGenerateKeyResult>

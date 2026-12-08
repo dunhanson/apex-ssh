@@ -202,8 +202,7 @@ const api: RendererApi = {
     github: (action) => ipcRenderer.invoke(IPC.GitHubSyncAction, action),
     getState: (type) => ipcRenderer.invoke(IPC.CloudSyncGetState, type),
     getConnection: (type) => ipcRenderer.invoke(IPC.CloudSyncGetConnection, type),
-    saveConnection: (input: CloudSyncConnectionInput) =>
-      ipcRenderer.invoke(IPC.CloudSyncSaveConnection, input),
+    clearConnection: (type) => ipcRenderer.invoke(IPC.CloudSyncClearConnection, type),
     testConnection: (input: CloudSyncConnectionInput) =>
       ipcRenderer.invoke(IPC.CloudSyncTestConnection, input),
     generateKey: (type) => ipcRenderer.invoke(IPC.CloudSyncGenerateKey, type),

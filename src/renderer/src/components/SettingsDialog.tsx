@@ -18,7 +18,6 @@ import {
   PlugZap,
   RefreshCw,
   Rocket,
-  Save,
   SquareTerminal,
   Trash2,
   Upload,
@@ -30,6 +29,7 @@ import { ScrollArea } from 'radix-ui'
 import type {
   AppSettings,
   CloudSyncConnectionInput,
+  CloudSyncConnectionView,
   CloudSyncBackend,
   CloudSyncDatabaseType,
   GitHubSyncView,
@@ -69,6 +69,7 @@ import {
 import { useSettings, setSettings } from '@/lib/settings'
 import { generateBackupPassword } from '@/lib/backup-password'
 import { cn } from '@/lib/utils'
+import { readConnectionDraft, saveConnectionDraft } from '@/lib/sync-connection-draft'
 
 interface SettingsWorkspaceProps {
   onHostsImported: () => Promise<void>
@@ -256,14 +257,25 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   const [github, setGithub] = useState<GitHubSyncView | null>(null)
   const [githubBusy, setGithubBusy] = useState(false)
   const [databaseApplyAsk, setDatabaseApplyAsk] = useState(false)
-  const [syncForms, setSyncForms] = useState({
-    postgresql: { host: '', port: '5432', database: '', user: '', password: '' },
-    mysql: { host: '', port: '3306', database: '', user: '', password: '' }
-  })
-  const syncForm = syncForms[databaseType]
-  const setSyncForm = (update: (form: typeof syncForm) => typeof syncForm) => {
-    setSyncForms(forms => ({ ...forms, [databaseType]: update(forms[databaseType]) }))
-  }
+  const [databaseDrafts, setDatabaseDrafts] = useState(() => ({
+    postgresql: readConnectionDraft('postgresql'),
+    mysql: readConnectionDraft('mysql')
+  }))
+  const [databaseConnections, setDatabaseConnections] = useState<Partial<Record<CloudSyncDatabaseType, CloudSyncConnectionView | null>>>({})
+  const [databasePassword, setDatabasePassword] = useState('')
+  const [databaseFeedback, setDatabaseFeedback] = useState('')
+  const [clearConnectionAsk, setClearConnectionAsk] = useState(false)
+  const savedConnection = databaseConnections[databaseType]
+  const syncForm = databaseDrafts[databaseType] ?? (savedConnection
+    ? { ...savedConnection, port: String(savedConnection.port) }
+    : { host: '', port: databaseType === 'mysql' ? '3306' : '5432', database: '', user: '' })
+  const sameDatabase = Boolean(savedConnection && syncForm.host.trim() === savedConnection.host &&
+    Number(syncForm.port) === savedConnection.port && syncForm.database.trim() === savedConnection.database &&
+    syncForm.user.trim() === savedConnection.user)
+  const databaseEdited = !sameDatabase || Boolean(databasePassword)
+  const hasDatabaseConnection = Boolean(savedConnection || databaseDrafts[databaseType] || databasePassword)
+  const canTestDatabase = savedConnection !== undefined && Boolean(syncForm.host.trim() && syncForm.database.trim() &&
+    syncForm.user.trim() && Number(syncForm.port) && (databasePassword || sameDatabase))
   const [syncKeyInput, setSyncKeyInput] = useState('')
   const [generatedSyncKey, setGeneratedSyncKey] = useState<string | null>(null)
   const [syncKeyMasked, setSyncKeyMasked] = useState(false)
@@ -274,6 +286,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
       setGeneratedSyncKey(null)
       setSyncKeyInput('')
       setSyncKeyCopied(false)
+      setDatabasePassword('')
+      setDatabaseFeedback('')
     }
   }, [category])
   const [regenKeyAsk, setRegenKeyAsk] = useState(false)
@@ -303,21 +317,18 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   useEffect(() => {
     let mounted = true
     let revision = 0
-    for (const type of ['postgresql', 'mysql'] as const) {
-      void window.api.cloudSync.getConnection(type).then(connection => {
-        if (!mounted || !connection) return
-        setSyncForms(forms => ({ ...forms, [type]: { ...connection, port: String(connection.port), password: '' } }))
-      }).catch(() => undefined)
-    }
     const refreshSync = () => {
       const currentRevision = ++revision
       void Promise.all([
         window.api.cloudSync.getState('postgresql'),
         window.api.cloudSync.getState('mysql'),
-        window.api.cloudSync.github({ action: 'state' })
-      ]).then(([postgresql, mysql, { view }]) => {
+        window.api.cloudSync.github({ action: 'state' }),
+        window.api.cloudSync.getConnection('postgresql'),
+        window.api.cloudSync.getConnection('mysql')
+      ]).then(([postgresql, mysql, { view }, pgConnection, mysqlConnection]) => {
         if (!mounted || currentRevision !== revision) return
         setDatabaseStates({ postgresql, mysql })
+        setDatabaseConnections({ postgresql: pgConnection, mysql: mysqlConnection })
         setGithub(view)
       }).catch(() => undefined)
     }
@@ -540,11 +551,18 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     port: Number(syncForm.port),
     database: syncForm.database,
     user: syncForm.user,
-    ...(syncForm.password ? { password: syncForm.password } : {})
+    ...(databasePassword ? { password: databasePassword } : {})
   })
 
   const updateSyncField = (field: keyof typeof syncForm, value: string) => {
-    setSyncForm((form) => ({ ...form, [field]: value }))
+    const next = { ...syncForm, [field]: value }
+    setDatabaseDrafts(drafts => ({ ...drafts, [databaseType]: next }))
+    try {
+      saveConnectionDraft(databaseType, next)
+      setDatabaseFeedback('')
+    } catch {
+      setDatabaseFeedback(t('settings.syncDraftFailed'))
+    }
   }
 
   const runSyncAction = async (action: () => Promise<string | null>, successKey?: string) => {
@@ -560,18 +578,46 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
     }
   }
 
-  const saveSyncConnection = () =>
-    runSyncAction(async () => {
-      const error = await window.api.cloudSync.saveConnection(syncConnectionInput())
-      if (!error) setSyncForm((form) => ({ ...form, password: '' }))
-      return error
-    }, 'settings.syncConnectionSaved')
+  const resetDatabaseDraft = () => {
+    setDatabaseDrafts(drafts => ({ ...drafts, [databaseType]: null }))
+    setDatabasePassword('')
+    saveConnectionDraft(databaseType, null)
+  }
 
-  const testSyncConnection = () =>
-    runSyncAction(
-      () => window.api.cloudSync.testConnection(syncConnectionInput()),
-      'settings.syncConnectionOk'
-    )
+  const testSyncConnection = async () => {
+    setSyncBusy(true)
+    setDatabaseFeedback(t('settings.syncTestingConnection'))
+    try {
+      const error = await window.api.cloudSync.testConnection(syncConnectionInput())
+      if (error) {
+        setDatabaseFeedback(error)
+        return
+      }
+      setDatabaseConnections(connections => ({ ...connections, [databaseType]: {
+        host: syncForm.host.trim(), port: Number(syncForm.port), database: syncForm.database.trim(), user: syncForm.user.trim()
+      } }))
+      resetDatabaseDraft()
+      setDatabaseFeedback(t('settings.syncConnectionOk'))
+    } catch {
+      setDatabaseFeedback(t('settings.syncErrorUnknown'))
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  const clearDatabaseConnection = () => runSyncAction(async () => {
+    const error = await window.api.cloudSync.clearConnection(databaseType)
+    if (!error) {
+      setClearConnectionAsk(false)
+      setDatabaseConnections(connections => ({ ...connections, [databaseType]: null }))
+      setGeneratedSyncKey(null)
+      setSyncKeyInput('')
+      setSyncKeyCopied(false)
+      setDatabaseFeedback('')
+      resetDatabaseDraft()
+    }
+    return error
+  }, 'settings.syncConnectionCleared')
 
   const generateSyncKey = async () => {
     setRegenKeyAsk(false)
@@ -1165,7 +1211,12 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
           </TabsContent>
 
           <TabsContent value="sync" className="sync-settings">
-            <Tabs value={syncBackend} onValueChange={value => setSyncBackend(value as CloudSyncBackend)}>
+            <Tabs value={syncBackend} onValueChange={value => {
+              if (backendBusy) return
+              setDatabasePassword('')
+              setDatabaseFeedback('')
+              setSyncBackend(value as CloudSyncBackend)
+            }}>
               <TabsList className="settings-sync-method" aria-label={syncLabel('同步方式', 'Sync method')}>
                 <TabsTrigger value="github">GitHub</TabsTrigger>
                 <TabsTrigger value="database">{syncLabel('数据库', 'Database')}</TabsTrigger>
@@ -1193,6 +1244,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                         setSyncKeyInput('')
                         setSyncKeyMasked(false)
                         setSyncKeyCopied(false)
+                        setDatabasePassword('')
+                        setDatabaseFeedback('')
                         setDatabaseType(value)
                       }}
                     />
@@ -1202,6 +1255,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-host"
                       value={syncForm.host}
+                      disabled={backendBusy || savedConnection === undefined}
                       placeholder={databaseType === 'mysql' ? undefined : 'db.xxxx.supabase.co'}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('host', event.currentTarget.value)}
@@ -1213,6 +1267,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                       id="sync-port"
                       inputMode="numeric"
                       value={syncForm.port}
+                      disabled={backendBusy || savedConnection === undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('port', event.currentTarget.value)}
                     />
@@ -1222,6 +1277,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-database"
                       value={syncForm.database}
+                      disabled={backendBusy || savedConnection === undefined}
                       placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('database', event.currentTarget.value)}
@@ -1232,6 +1288,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     <Input
                       id="sync-user"
                       value={syncForm.user}
+                      disabled={backendBusy || savedConnection === undefined}
                       placeholder={databaseType === 'postgresql' ? 'postgres' : undefined}
                       autoComplete="off"
                       onChange={(event) => updateSyncField('user', event.currentTarget.value)}
@@ -1243,34 +1300,25 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                       id="sync-password"
                       type="password"
                       autoComplete="new-password"
-                      value={syncForm.password}
-                      placeholder={
-                        syncState?.configured ? t('settings.syncPasswordSaved') : undefined
-                      }
-                      onChange={(event) => updateSyncField('password', event.currentTarget.value)}
+                      value={databasePassword}
+                      disabled={backendBusy || savedConnection === undefined}
+                      placeholder={sameDatabase ? t('settings.syncPasswordSaved') : undefined}
+                      onChange={(event) => {
+                        setDatabasePassword(event.currentTarget.value)
+                        setDatabaseFeedback('')
+                      }}
                     />
                   </div>
                 </div>
-                <div className="settings-backup-actions grid gap-3">
-                  <Button
-                    variant="solid"
-                    className="w-full"
-                    disabled={backendBusy}
-                    onClick={() => void saveSyncConnection()}
-                  >
-                    <Save data-icon="inline-start" />
-                    {t('settings.syncSaveConnection')}
+                <div className="settings-sync-inline-actions">
+                  <Button variant="secondary" disabled={backendBusy || !canTestDatabase} onClick={() => void testSyncConnection()}>
+                    <Unplug data-icon="inline-start" />{t('settings.syncTestConnection')}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    className="w-full"
-                    disabled={backendBusy}
-                    onClick={() => void testSyncConnection()}
-                  >
-                    <Unplug data-icon="inline-start" />
-                    {t('settings.syncTestConnection')}
-                  </Button>
+                  {hasDatabaseConnection && <Button variant="ghost" disabled={backendBusy || savedConnection === undefined} onClick={() => setClearConnectionAsk(true)}>
+                    <Trash2 data-icon="inline-start" />{t('settings.syncClearConnection')}
+                  </Button>}
                 </div>
+                {databaseFeedback && <p className="settings-control-description" role="status">{databaseFeedback}</p>}
               </div>
             </SettingsSection>
 
@@ -1308,7 +1356,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                     </>}
                   </div>
                   {!syncState?.hasKey && !generatedSyncKey && !syncKeyMasked && (
-                    <Button variant="ghost" className="sync-generate" disabled={backendBusy} onClick={updateSyncKey}>
+                    <Button variant="ghost" className="sync-generate" disabled={backendBusy || Boolean(savedConnection && databaseEdited)} onClick={updateSyncKey}>
                       <KeyRound data-icon="inline-start" />{syncKeyActionLabel}
                     </Button>
                   )}
@@ -1329,7 +1377,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   </div>
                   <SettingToggle
                     checked={syncState?.enabled ?? false}
-                    disabled={backendBusy || !databaseActive}
+                    disabled={backendBusy || !databaseActive || (!syncState?.enabled && databaseEdited)}
                     label={t('settings.syncEnable')}
                     onChange={(enabled) => void toggleSyncEnabled(enabled)}
                   />
@@ -1344,7 +1392,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="solid"
                     className="w-full"
-                    disabled={backendBusy || !syncState?.configured || !syncState?.hasKey}
+                    disabled={backendBusy || databaseEdited || !syncState?.configured || !syncState?.hasKey}
                     onClick={() => {
                       if (!databaseActive) { setDatabaseApplyAsk(true); return }
                       if (!syncState?.enabled) { void toggleSyncEnabled(true); return }
@@ -1368,7 +1416,7 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
                   <Button
                     variant="ghost"
                     className="w-full"
-                    disabled={backendBusy || !databaseActive || !syncState?.configured}
+                    disabled={backendBusy || databaseEdited || !databaseActive || !syncState?.configured}
                     onClick={() => setClearRemoteAsk(true)}
                   >
                     <Trash2 data-icon="inline-start" />
@@ -1378,6 +1426,9 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               </div>
             </SettingsSection>
 
+            <SettingsConfirmation open={clearConnectionAsk} onOpenChange={setClearConnectionAsk}
+              title={t('settings.syncClearConnection')} description={t('settings.syncClearConnectionDesc')}
+              action={t('settings.syncClearConnection')} busy={backendBusy} onConfirm={() => void clearDatabaseConnection()} />
             <SettingsConfirmation open={regenKeyAsk} onOpenChange={setRegenKeyAsk}
               title={t('settings.syncRegenerateConfirmTitle')} description={t('settings.syncRegenerateConfirmDesc')}
               action={t('settings.syncRegenerateConfirm')} busy={syncBusy} onConfirm={() => void generateSyncKey()} />

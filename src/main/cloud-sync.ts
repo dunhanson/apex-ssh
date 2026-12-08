@@ -648,7 +648,7 @@ async function openVerifiedClient(type = activeDatabase(), verifyKey = false): P
   const state = persisted(type)
   if (!state.connection) throw new CloudSyncError('connection', '尚未配置数据库连接')
   const password = decryptBlob(state.connection.passwordBlob)
-  if (password === null) throw new CloudSyncError('connection', '数据库密码不可用，请重新保存连接参数')
+  if (password === null) throw new CloudSyncError('connection', '数据库密码不可用，请重新测试连接')
   const syncKey = decryptBlob(state.syncKeyBlob)
   if (!syncKey) throw new CloudSyncError('key', '尚未设置同步密钥')
   const client = await connectWith({ ...state.connection, type }, password)
@@ -919,6 +919,15 @@ async function runGitHubAction(input: GitHubSyncAction): Promise<GitHubSyncRespo
   broadcastState()
   try {
     const state = gitHubState()
+    if (input.action === 'clear-connection') {
+      if (state.rotationKeyBlob) return reply('密钥更换尚未完成，请先恢复同步。')
+      if (activeBackend() === 'github') cancelQueuedSync()
+      store.set('github', { enabled: false, shadow: {}, syncKeyBlob: state.syncKeyBlob })
+      githubNeedsKey = null
+      githubGeneratedKey = null
+      githubError = undefined
+      return reply()
+    }
     if (input.action === 'test') {
       const owner = typeof input.owner === 'string' ? input.owner.trim() : ''
       const repository = typeof input.repository === 'string' ? input.repository.trim() : ''
@@ -934,7 +943,9 @@ async function runGitHubAction(input: GitHubSyncAction): Promise<GitHubSyncRespo
       const { needsKey } = await repo.inspect(true)
       await repo.testWrite()
       const connection = { owner, repository, tokenBlob: sealSecret(token) }
-      store.set('github', sameRepository ? { ...state, connection } : { shadow: {}, enabled: false, connection })
+      store.set('github', sameRepository ? { ...state, connection } : {
+        shadow: {}, enabled: false, connection, syncKeyBlob: state.connection ? undefined : state.syncKeyBlob
+      })
       if (!sameRepository) githubGeneratedKey = null
       githubNeedsKey = needsKey
       githubError = undefined
@@ -943,7 +954,7 @@ async function runGitHubAction(input: GitHubSyncAction): Promise<GitHubSyncRespo
     if (input.action === 'activate-database') {
       const type = databaseType(input.type)
       const db = persisted(type)
-      if (!db.connection || !db.syncKeyBlob) return reply('请先保存数据库连接并配置同步密钥。')
+      if (!db.connection || !db.syncKeyBlob) return reply('请先测试数据库连接并配置同步密钥。')
       const { client } = await openVerifiedClient(type, true)
       await client.end().catch(() => undefined)
       store.set('activeDatabase', type)
@@ -1048,34 +1059,23 @@ export function registerCloudSyncIpc(): void {
     return { host, port, database, user }
   })
 
-  ipcMain.handle(
-    IPC.CloudSyncSaveConnection,
-    (_e, input: CloudSyncConnectionInput): string | null => {
-      const normalized = normalizeConnectionInput(input)
-      if (typeof normalized === 'string') return normalized
-      if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
-      const type = databaseType(input.type)
-      const previous = persisted(type).connection
-      const password = typeof input.password === 'string' ? input.password : ''
-      const passwordBlob = password
-        ? safeStorage.encryptString(password).toString('base64')
-        : previous?.passwordBlob
-      if (!passwordBlob) return '请填写数据库密码'
-      saveDatabase(type, { connection: { ...normalized, passwordBlob } })
-      // 连接目标变化后 shadow 不再可信，下一次同步按全新合并重新建立
-      if (
-        !previous ||
-        previous.host !== normalized.host ||
-        previous.port !== normalized.port ||
-        previous.database !== normalized.database ||
-        previous.user !== normalized.user
-      ) {
-        saveDatabase(type, { shadow: {} })
-      }
-      broadcastState()
-      return null
+  ipcMain.handle(IPC.CloudSyncClearConnection, (_e, type: CloudSyncDatabaseType): string | null => {
+    if (type !== 'postgresql' && type !== 'mysql') return '无效的数据库类型'
+    if (databaseBusy || githubBusy || syncing || githubSyncing) return '请等待当前同步操作完成'
+    const state = persisted(type)
+    if (isActiveDatabase(type)) cancelQueuedSync()
+    const cleared = { enabled: false, shadow: {} }
+    if (type === 'mysql') {
+      store.set('mysql', { ...cleared, syncKeyBlob: state.syncKeyBlob })
+    } else {
+      const { connection, lastSyncAt, lastResult, ...rest } = store.store
+      store.store = { ...rest, ...cleared }
     }
-  )
+    delete pendingDatabaseKeys[type]
+    delete databaseErrors[type]
+    broadcastState()
+    return null
+  })
 
   ipcMain.handle(
     IPC.CloudSyncTestConnection,
@@ -1084,22 +1084,43 @@ export function registerCloudSyncIpc(): void {
       const normalized = normalizeConnectionInput(input)
       if (typeof normalized === 'string') return normalized
       const type = databaseType(input.type)
-      const password =
-        typeof input.password === 'string' && input.password
-          ? input.password
-          : decryptBlob(persisted(type).connection?.passwordBlob)
-      if (password === null) return '请填写数据库密码'
+      const state = persisted(type)
+      const previous = state.connection
+      const sameTarget = previous?.host === normalized.host && previous.port === normalized.port &&
+        previous.database === normalized.database && previous.user === normalized.user
+      if (!sameTarget && state.enabled && isActiveDatabase(type)) return '请先关闭同步，再更换数据库连接。'
+      const enteredPassword = typeof input.password === 'string' ? input.password : ''
+      const savedPasswordBlob = sameTarget ? previous?.passwordBlob : undefined
+      const password = enteredPassword || decryptBlob(savedPasswordBlob)
+      if (!password) return '请填写数据库密码'
+      databaseBusy = true
       try {
+        const passwordBlob = !enteredPassword && savedPasswordBlob ? savedPasswordBlob : sealSecret(password)
         const client = await connectWith({ ...normalized, type }, password)
         try {
           await ensureSchema(client)
         } finally {
           await client.end().catch(() => undefined)
         }
+        const connection = { ...normalized, passwordBlob }
+        if (sameTarget) {
+          saveDatabase(type, { connection })
+        } else {
+          const reset = { enabled: false, shadow: {}, connection }
+          if (type === 'mysql') {
+            store.set('mysql', { ...reset, syncKeyBlob: state.syncKeyBlob })
+          } else {
+            const { lastSyncAt, lastResult, ...rest } = store.store
+            store.store = { ...rest, ...reset }
+          }
+          delete databaseErrors[type]
+        }
         return null
       } catch (error) {
-        console.error('[cloud-sync] 测试连接失败', error)
         return errorMessage(error)
+      } finally {
+        databaseBusy = false
+        broadcastState()
       }
     }
   )
@@ -1189,11 +1210,21 @@ export function registerCloudSyncIpc(): void {
     if (enabled) {
       if (!isActiveDatabase(type)) return '请先应用数据库同步配置'
       const state = persisted(type)
-      if (!state.connection) return '请先保存数据库连接参数'
+      if (!state.connection) return '请先测试数据库连接'
       if (!state.syncKeyBlob) return '请先生成或填写同步密钥'
-      saveDatabase(type, { enabled: true })
-      broadcastState()
-      return await syncNow()
+      databaseBusy = true
+      try {
+        const { client } = await openVerifiedClient(type, true)
+        await client.end().catch(() => undefined)
+        saveDatabase(type, { enabled: true })
+        broadcastState()
+        return await syncNow(true)
+      } catch (error) {
+        return errorMessage(error)
+      } finally {
+        databaseBusy = false
+        broadcastState()
+      }
     }
     if (!isActiveDatabase(type)) return '请先应用数据库同步配置'
     saveDatabase(type, { enabled: false })
