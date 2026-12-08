@@ -166,6 +166,42 @@ body {
   background: color-mix(in srgb, var(--color-interaction) 5%, transparent);
 }
 
+/* 双栏按窗格宽度调整路径与操作区。 */
+.sftp-split-pane { container-type: inline-size; }
+.sftp-split-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 3px 10px;
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-interaction) 6%, transparent);
+}
+.sftp-split-navigation, .sftp-split-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sftp-split-navigation { flex: 1; min-width: 0; }
+.sftp-split-tool { color: var(--color-dim); }
+.sftp-split-tool[aria-expanded='true'] { color: var(--color-fg); background: var(--color-elevated); }
+.sftp-split-tool:focus-visible { outline: 2px solid var(--color-dim); outline-offset: -2px; }
+.sftp-split-tool:disabled { opacity: 0.5; cursor: default; }
+.sftp-menu-item {
+  padding: 7px 12px;
+  font: 12px var(--font-mono);
+  color: var(--color-dim);
+  cursor: pointer;
+  outline: none;
+}
+.sftp-menu-item[data-highlighted] { color: var(--color-fg); background: var(--color-elevated); }
+@container (max-width: 300px) {
+  .sftp-split-toolbar { align-items: stretch; flex-direction: column; }
+}
+@container (max-width: 240px) {
+  .sftp-entry-size, .sftp-entry-time { display: none; }
+}
+
 /* 标签栏与启动器的紧凑工具按钮。 */
 .tab-tool {
   width: 42px;

@@ -208,6 +208,10 @@ const resources = {
       sftp: {
         upLevel: '上一级',
         filter: '筛选',
+        localFilter: '筛选本地',
+        remoteFilter: '筛选远程',
+        noMatch: '没有匹配项',
+        more: '更多操作',
         refresh: '刷新',
         newFolder: '新建文件夹',
         newFolderPlaceholder: '文件夹名称，Enter 确认 / Esc 取消',
@@ -769,6 +773,10 @@ const resources = {
       sftp: {
         upLevel: 'Up one level',
         filter: 'Filter',
+        localFilter: 'Filter local files',
+        remoteFilter: 'Filter remote files',
+        noMatch: 'No matching items',
+        more: 'More actions',
         refresh: 'Refresh',
         newFolder: 'New folder',
         newFolderPlaceholder: 'Folder name — Enter to confirm / Esc to cancel',
