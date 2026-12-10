@@ -122,6 +122,7 @@
 
 - [开发指南](docs/开发指南.md)
 - [构建与发布指南](docs/发布指南.md)
+- [版本发布说明](docs/发布说明/README.md)
 - [参与贡献](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
 
