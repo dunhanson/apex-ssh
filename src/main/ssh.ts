@@ -32,6 +32,10 @@ interface DirectoryProbe {
 
 const sessions = new Map<string, Session>()
 
+export function activeSessionCount(): number {
+  return sessions.size
+}
+
 /** 同一 sessionId 可被重连复用，异步回调只能操作注册时对应的那一代会话。 */
 function isCurrentSession(sessionId: string, session: Session): boolean {
   return sessions.get(sessionId) === session

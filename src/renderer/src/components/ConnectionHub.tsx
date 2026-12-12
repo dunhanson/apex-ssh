@@ -52,7 +52,7 @@ export function ConnectionHub({
 }: ConnectionHubProps) {
   const { t } = useTranslation()
   const [filter, setFilter] = useState('')
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string | null>>(new Set())
   const [selectedHostId, setSelectedHostId] = useState<string | null>(null)
   const [descriptionTooltip, setDescriptionTooltip] = useState<DescriptionTooltipState | null>(null)
 
@@ -65,20 +65,20 @@ export function ConnectionHub({
           )
         )
       : hosts
-    const grouped = new Map<string, HostConfig[]>()
+    const grouped = new Map<string | null, HostConfig[]>()
     for (const host of matched) {
-      const group = host.group?.trim() || t('sidebar.defaultGroup')
+      const group = host.group || null
       grouped.set(group, [...(grouped.get(group) ?? []), host])
     }
-    const ordered = hostGroups
+    const ordered: (readonly [string | null, HostConfig[]])[] = hostGroups
       .filter((group) => !keyword || grouped.has(group.name))
       .map((group) => [group.name, grouped.get(group.name) ?? []] as const)
     const known = new Set(hostGroups.map((group) => group.name))
     for (const [name, list] of grouped) {
-      if (!known.has(name)) ordered.push([name, list])
+      if (name === null || !known.has(name)) ordered.push([name, list])
     }
     return ordered
-  }, [filter, hostGroups, hosts, t])
+  }, [filter, hostGroups, hosts])
 
   const selectedHost = useMemo(
     () => hosts.find((host) => host.id === selectedHostId) ?? null,
@@ -97,7 +97,7 @@ export function ConnectionHub({
     if (selectedHostId && !visibleHostIds.has(selectedHostId)) setSelectedHostId(null)
   }, [collapsedGroups, groups, open, selectedHostId])
 
-  const toggleGroup = (group: string) => {
+  const toggleGroup = (group: string | null) => {
     setCollapsedGroups((current) => {
       const next = new Set(current)
       if (next.has(group)) next.delete(group)
@@ -197,9 +197,9 @@ export function ConnectionHub({
               </div>
             )}
             {groups.map(([group, list]) => {
-              const isDefaultGroup = group === t('sidebar.defaultGroup') && !hostGroups.some((item) => item.name === group)
+              const isDefaultGroup = group === null
               return (
-              <div key={group}>
+              <div key={group === null ? "ungrouped" : `group:${group}`}>
                 <ContextMenu>
                   <ContextMenuTrigger asChild>
                     <button
@@ -210,8 +210,8 @@ export function ConnectionHub({
                       <ChevronRight
                         className={cn('size-3 text-faint transition-transform', !collapsedGroups.has(group) && 'rotate-90')}
                       />
-                      <span className="font-mono text-[10px] leading-4 tracking-[0.08em] uppercase text-faint">
-                        {group}
+                      <span className="font-mono text-[10px] leading-4 tracking-[0.08em] text-faint">
+                        {group ?? t('sidebar.defaultGroup')}
                       </span>
                       <span className="ml-auto font-mono text-[10px] leading-4 text-ghost">{list.length}</span>
                     </button>

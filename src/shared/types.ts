@@ -268,6 +268,11 @@ export type UpdateState =
 /** 更新失败分类：用于渲染端展示友好文案，原始错误不进 UI */
 export type UpdateErrorCode = 'network' | 'no-release' | 'verify' | 'unknown'
 
+export interface UpdateRestartImpact {
+  sessions: number
+  transfers: number
+}
+
 /** 主 → 渲染：更新状态快照（状态广播与 getStatus 共用同一形状） */
 export interface UpdateStatus {
   state: UpdateState
@@ -279,6 +284,8 @@ export interface UpdateStatus {
   currentVersion: string
   /** 检测到 / 已下载的新版本号 */
   version?: string
+  /** 待安装版本的 GitHub 发布正文，按纯文本处理 */
+  releaseNotes?: string
   /** 下载进度百分比 0-100（downloading 时有效） */
   progress?: number
   /** 失败分类（error 时有效），渲染端据此选择友好文案 */
@@ -449,6 +456,7 @@ export const IPC = {
   CredsUpdatePassword: 'creds:update-password',
   CredsDeletePassword: 'creds:delete-password',
   SettingsGet: 'settings:get',
+  SettingsSystemLanguages: 'settings:system-languages',
   ThemeGet: 'theme:get',
   ThemeChanged: 'theme:changed',
   SettingsSet: 'settings:set',
@@ -456,6 +464,7 @@ export const IPC = {
   SettingsChanged: 'settings:changed',
   UpdaterGetStatus: 'updater:get-status',
   UpdaterOpenProject: 'updater:open-project',
+  UpdaterOpenRelease: 'updater:open-release',
   UpdaterCheck: 'updater:check',
   UpdaterRestartAndInstall: 'updater:restart-and-install',
   /** 主 → 渲染：更新状态变更事件，payload 为 UpdateStatus */
@@ -622,6 +631,7 @@ export interface RendererApi {
   }
   settings: {
     get: () => Promise<AppSettings>
+    getSystemLanguages: () => Promise<string[]>
     /** 部分更新并广播 SettingsChanged */
     set: (patch: Partial<AppSettings>) => Promise<AppSettings>
     onChanged: (cb: (settings: AppSettings) => void) => () => void
@@ -629,11 +639,12 @@ export interface RendererApi {
   updater: {
     openProject: () => Promise<void>
     /** 当前更新状态快照；不支持的环境返回 state = unsupported */
+    openRelease: () => Promise<void>
     getStatus: () => Promise<UpdateStatus>
     /** 手动检查更新；检查/下载进行中时直接返回当前状态 */
     check: () => Promise<UpdateStatus>
     /** 已下载后立即静默安装并重启；仅 downloaded 状态有效，其他状态为空操作 */
-    restartAndInstall: () => Promise<void>
+    restartAndInstall: (confirmed?: UpdateRestartImpact) => Promise<UpdateRestartImpact | null>
     /** 订阅更新状态变更，返回取消订阅函数 */
     onStatusChanged: (cb: (status: UpdateStatus) => void) => () => void
   }

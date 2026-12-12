@@ -1,3 +1,4 @@
+import { WindowUpdate } from './WindowUpdate'
 import { PanelsTopLeft, Plus, Settings, SquareTerminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SessionStatus } from '@shared/types'
@@ -308,6 +309,7 @@ export function TabBar({
           />
         </div>
       )}
+      {onOpenSettings && <WindowUpdate />}
       {onOpenSettings && (
         <button
           className={cn('app-no-drag tab-tool shrink-0', settingsActive && 'bg-interaction/[0.05] text-fg')}

@@ -258,6 +258,12 @@ const tasks = new Map<string, TransferTask>()
 const pendingJobs: TransferJob[] = []
 let activeTransfers = 0
 
+export function unfinishedTransferCount(): number {
+  return [...tasks.values()].filter(
+    ({ status }) => status === 'queued' || status === 'running' || status === 'paused'
+  ).length
+}
+
 function emitProgress(task: TransferTask, message?: string): void {
   if (task.wc.isDestroyed()) return
   const payload: TransferProgress = {

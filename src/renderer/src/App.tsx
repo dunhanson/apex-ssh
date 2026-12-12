@@ -851,7 +851,6 @@ export default function App() {
           <DialogTitle className="sr-only">{t('settings.title')}</DialogTitle>
           <SettingsWorkspace
             onHostsImported={async () => setHosts(await window.api.hosts.list())}
-            activeSessions={sessions.filter((s) => s.status === 'connecting' || s.status === 'connected').length}
           />
         </DialogContent>
       </Dialog>

@@ -469,6 +469,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.ThemeGet, () => nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
   ipcMain.handle(IPC.SettingsGet, () => settings.getSettings())
+  ipcMain.handle(IPC.SettingsSystemLanguages, () => app.getPreferredSystemLanguages())
   ipcMain.handle(IPC.SettingsSet, (_e, patch: Parameters<typeof settings.setSettings>[0]) => {
     const next = settings.setSettings(patch)
     sftp.refreshTransferQueue()
