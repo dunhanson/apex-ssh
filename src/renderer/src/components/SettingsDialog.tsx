@@ -1,3 +1,5 @@
+import { useUpdateStatus } from '@/lib/useUpdateStatus'
+import { UpdateRestartConfirmation, useRestartUpdate } from '@/components/UpdateRestartConfirmation'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -35,7 +37,6 @@ import type {
   GitHubSyncView,
   CloudSyncState,
   EncryptedBackupStats,
-  UpdateStatus
 } from '@shared/types'
 import logoUrl from '@/assets/logo.svg'
 import githubUrl from '@/assets/github.svg'
@@ -74,7 +75,6 @@ import { readConnectionDraft, saveConnectionDraft } from '@/lib/sync-connection-
 interface SettingsWorkspaceProps {
   onHostsImported: () => Promise<void>
   /** 活动（连接中 / 已连接）SSH 会话数，用于「立即重启更新」前的断开提示 */
-  activeSessions: number
 }
 
 function SettingToggle({
@@ -228,12 +228,12 @@ interface SettingsCategoryItem {
   icon: LucideIcon
 }
 
-export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsWorkspaceProps) {
+export function SettingsWorkspace({ onHostsImported }: SettingsWorkspaceProps) {
   const { t, i18n } = useTranslation()
   const settings = useSettings()
   const [category, setCategory] = useState<SettingsCategory>('terminal')
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
-  const [restartAsk, setRestartAsk] = useState(false)
+  const updateStatus = useUpdateStatus()
+  const restartUpdate = useRestartUpdate()
   const [backupStats, setBackupStats] = useState<EncryptedBackupStats | null>(null)
   const [backupPasswordMode, setBackupPasswordMode] = useState<'export' | 'import' | null>(null)
   const [backupPassword, setBackupPassword] = useState('')
@@ -296,18 +296,6 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
   const includeCredentials = settings.backupIncludeCredentials
   const backupPasswordSource = settings.backupPasswordSource
 
-  // 版本与更新状态：初始拉取一次，后续跟随主进程状态广播
-  useEffect(() => {
-    let mounted = true
-    window.api.updater.getStatus().then((status) => {
-      if (mounted) setUpdateStatus(status)
-    })
-    const off = window.api.updater.onStatusChanged(setUpdateStatus)
-    return () => {
-      mounted = false
-      off()
-    }
-  }, [])
 
   useEffect(() => {
     if (syncState?.hasKey && !generatedSyncKey && !syncKeyInput) setSyncKeyMasked(true)
@@ -1451,10 +1439,9 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               {updateStatus && updateStatus.state !== 'idle' && <p className="settings-update-status" role="status">{updateStatusText()}</p>}
               {updateStatus?.state === 'downloading' && <div className="settings-update-progress" role="progressbar" aria-label={t('settings.updateDownloadingButton')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, updateStatus.progress ?? 0))}><div style={{width: `${Math.min(100, Math.max(0, updateStatus.progress ?? 0))}%`}} /></div>}
               <div className="settings-update-actions">
-                <Button variant="secondary" disabled={!updateStatus?.supported || ['checking','downloading','installing'].includes(updateStatus.state)} onClick={() => {
+                <Button variant="secondary" disabled={restartUpdate.busy || !updateStatus?.supported || ['checking','downloading','installing'].includes(updateStatus.state)} onClick={() => {
                   if(updateStatus?.state === 'downloaded') {
-                    if(activeSessions > 0) setRestartAsk(true)
-                    else void window.api.updater.restartAndInstall()
+                    void restartUpdate.restart()
                   } else void window.api.updater.check()
                 }}><RefreshCw data-icon="inline-start" className={cn(['checking','downloading'].includes(updateStatus?.state ?? '') && 'settings-status-spinning')} />{t(updateStatus?.state === 'downloaded' ? 'settings.restartNow' : updateStatus?.state === 'checking' ? 'settings.updateCheckingButton' : updateStatus?.state === 'downloading' ? 'settings.updateDownloadingButton' : updateStatus?.state === 'error' ? 'settings.updateRetry' : 'settings.checkUpdate')}</Button>
                 <Button variant="secondary" onClick={() => void window.api.updater.openProject()}>
@@ -1469,34 +1456,8 @@ export function SettingsWorkspace({ onHostsImported, activeSessions }: SettingsW
               </div>
             </SettingsSection>
 
-            {/* 立即重启更新确认：活动 SSH 会话将断开 */}
-            <Dialog open={restartAsk} onOpenChange={setRestartAsk}>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>{t('settings.restartConfirmTitle')}</DialogTitle>
-                </DialogHeader>
-                <DialogBody>
-                  <p className="font-mono text-[11px] text-dim leading-relaxed">
-                    {t('settings.restartConfirmDesc', { count: activeSessions })}
-                  </p>
-                </DialogBody>
-                <DialogFooter className="justify-end">
-                  <Button variant="ghost" size="sm" onClick={() => setRestartAsk(false)}>
-                    {t('common.cancel')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="solid"
-                    onClick={() => {
-                      setRestartAsk(false)
-                      void window.api.updater.restartAndInstall()
-                    }}
-                  >
-                    {t('settings.restartConfirm')}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+            {restartUpdate.failed && <p role="alert">{t('windowUpdate.restartFailed')}</p>}
+            <UpdateRestartConfirmation update={restartUpdate} />
           </TabsContent>
         </div>
         </ScrollArea.Viewport>

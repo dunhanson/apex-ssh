@@ -178,6 +178,7 @@ const api: RendererApi = {
   },
   settings: {
     get: () => ipcRenderer.invoke(IPC.SettingsGet),
+    getSystemLanguages: () => ipcRenderer.invoke(IPC.SettingsSystemLanguages),
     set: (patch) => ipcRenderer.invoke(IPC.SettingsSet, patch),
     onChanged: (cb) => {
       const listener = (_e: IpcRendererEvent, settings: AppSettings) => cb(settings)
@@ -188,9 +189,10 @@ const api: RendererApi = {
 
   updater: {
     openProject: () => ipcRenderer.invoke(IPC.UpdaterOpenProject),
+    openRelease: () => ipcRenderer.invoke(IPC.UpdaterOpenRelease),
     getStatus: () => ipcRenderer.invoke(IPC.UpdaterGetStatus),
     check: () => ipcRenderer.invoke(IPC.UpdaterCheck),
-    restartAndInstall: () => ipcRenderer.invoke(IPC.UpdaterRestartAndInstall),
+    restartAndInstall: (confirmed) => ipcRenderer.invoke(IPC.UpdaterRestartAndInstall, confirmed),
     onStatusChanged: (cb) => {
       const listener = (_e: IpcRendererEvent, status: UpdateStatus) => cb(status)
       ipcRenderer.on(IPC.UpdaterStatusChanged, listener)

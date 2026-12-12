@@ -2,10 +2,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { i18n as I18nInstance } from 'i18next'
 
 let i18n: I18nInstance
+let resolveLanguage: typeof import('./i18n').resolveLanguage
 
 beforeAll(async () => {
   vi.stubGlobal('navigator', { language: 'zh-CN' })
+  vi.stubGlobal('document', { documentElement: { dataset: {} } })
   vi.stubGlobal('window', {
+    addEventListener: vi.fn(),
     api: {
       settings: {
         get: vi.fn().mockResolvedValue({ language: 'zh-CN' }),
@@ -15,11 +18,26 @@ beforeAll(async () => {
     }
   })
 
-  i18n = (await import('./i18n')).default
+  const languageModule = await import('./i18n')
+  i18n = languageModule.default
+  resolveLanguage = languageModule.resolveLanguage
 })
 
 afterAll(() => {
   vi.unstubAllGlobals()
+})
+
+describe('界面语言自动检测', () => {
+  it('按系统偏好顺序选择第一种支持的语言', () => {
+    expect(resolveLanguage('system', ['ja-JP', 'zh-CN', 'en-GB'])).toBe('zh-CN')
+    expect(resolveLanguage('system', ['fr-FR', 'en-GB', 'zh-CN'])).toBe('en-US')
+    expect(resolveLanguage('system', ['fr-FR'])).toBe('en-US')
+  })
+
+  it('尊重手动选择的语言', () => {
+    expect(resolveLanguage('zh-CN', ['en-US'])).toBe('zh-CN')
+    expect(resolveLanguage('en-US', ['zh-CN'])).toBe('en-US')
+  })
 })
 
 describe('同名项目逐项确认文案', () => {

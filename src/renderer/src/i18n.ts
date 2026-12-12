@@ -316,6 +316,11 @@ const resources = {
         deleteFailed: '{{message}}',
         confirmDelete: '确认删除「{{name}}」？'
       },
+      windowUpdate: {
+        ready: '更新就绪', details: '更新详情', later: '稍后',
+        installHint: '新版已下载，正常退出后安装。', releaseLink: '在 GitHub 查看本版说明',
+        openFailed: '无法打开发布页，请重试。', restartFailed: '无法重启更新，请重试。'
+      },
       settings: {
         title: '设置',
         terminal: '终端',
@@ -384,8 +389,8 @@ const resources = {
         interfaceDescription: '外观主题、语言与布局偏好',
         language: '语言',
         showSessionInfoBar: '显示会话信息栏',
-        langSystem: '跟随系统',
-        langZh: '中文',
+        langSystem: '自动检测',
+        langZh: '简体中文',
         langEn: 'English',
         monitor: '监控',
         monitorDescription: '主机资源监控采集与展示',
@@ -562,8 +567,8 @@ const resources = {
         restartNow: '立即重启更新',
         updateUnsupported: '当前环境不支持应用内更新（仅限 Windows 安装版）',
         restartConfirmTitle: '立即重启更新？',
-        restartConfirmDesc: '当前有 {{count}} 个活动 SSH 会话，重启更新会断开这些会话。',
-        restartConfirm: '断开并更新',
+        restartConfirmDesc: '重启会断开 {{sessions}} 个活动 SSH 会话，并中断 {{transfers}} 个未完成的文件传输任务。',
+        restartConfirm: '重启更新',
         autoApplied: '修改自动保存'
       },
       detached: {
@@ -881,6 +886,11 @@ const resources = {
         deleteFailed: '{{message}}',
         confirmDelete: 'Delete "{{name}}"?'
       },
+      windowUpdate: {
+        ready: 'Update ready', details: 'Update details', later: 'Later',
+        installHint: 'The update will install when you quit the app.', releaseLink: 'View release notes on GitHub',
+        openFailed: 'Could not open the release page. Try again.', restartFailed: 'Could not restart to update. Try again.'
+      },
       settings: {
         title: 'Settings',
         terminal: 'Terminal',
@@ -949,8 +959,8 @@ const resources = {
         interfaceDescription: 'Language and workspace presentation',
         language: 'Language',
         showSessionInfoBar: 'Show session info bar',
-        langSystem: 'System',
-        langZh: '中文',
+        langSystem: 'Auto-detect',
+        langZh: '简体中文',
         langEn: 'English',
         monitor: 'Monitor',
         monitorDescription: 'Host resource monitoring collection and display',
@@ -1139,9 +1149,8 @@ const resources = {
         restartNow: 'Restart and update now',
         updateUnsupported: 'In-app updates are only available in the installed Windows app',
         restartConfirmTitle: 'Restart and update now?',
-        restartConfirmDesc:
-          '{{count}} active SSH session(s) will be disconnected when the app restarts.',
-        restartConfirm: 'Disconnect and update',
+        restartConfirmDesc: 'Restarting disconnects {{sessions}} active SSH sessions and interrupts {{transfers}} unfinished file transfers.',
+        restartConfirm: 'Restart to update',
         autoApplied: 'Changes save automatically'
       },
       detached: {
@@ -1151,10 +1160,17 @@ const resources = {
   }
 } as const
 
-/** 设置语言 → i18n 实际语言（system 按系统区域） */
-export function resolveLanguage(setting: 'system' | 'zh-CN' | 'en-US'): 'zh-CN' | 'en-US' {
+export function resolveLanguage(
+  setting: 'system' | 'zh-CN' | 'en-US',
+  preferences: readonly string[] = navigator.languages?.length ? navigator.languages : [navigator.language]
+): 'zh-CN' | 'en-US' {
   if (setting !== 'system') return setting
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US'
+  for (const preference of preferences) {
+    const primary = preference.toLowerCase().split('-')[0]
+    if (primary === 'zh') return 'zh-CN'
+    if (primary === 'en') return 'en-US'
+  }
+  return 'en-US'
 }
 
 i18n.use(initReactI18next).init({
@@ -1164,16 +1180,33 @@ i18n.use(initReactI18next).init({
   interpolation: { escapeValue: false }
 })
 
-// 启动时以持久化设置为准（getSettingsSnapshot 在模块加载时还是默认值 system）
-window.api.settings.get().then((s) => {
-  const next = resolveLanguage(s.language)
-  if (i18n.language !== next) i18n.changeLanguage(next)
+type LanguageSetting = Parameters<typeof resolveLanguage>[0]
+let languageSetting = getSettingsSnapshot().language
+let languageRequest = 0
+let languageInitialized = false
+
+async function applyLanguage(setting: LanguageSetting): Promise<void> {
+  languageInitialized = true
+  languageSetting = setting
+  const request = ++languageRequest
+  const preferences = setting === 'system'
+    ? await window.api.settings.getSystemLanguages().catch(() => undefined)
+    : undefined
+  if (request !== languageRequest) return
+  const next = resolveLanguage(setting, preferences)
+  if (i18n.language !== next) await i18n.changeLanguage(next)
+  document.documentElement.lang = next
+}
+
+window.api.settings.onChanged((settings) => { void applyLanguage(settings.language) })
+void window.api.settings.get().then((settings) => {
+  if (languageRequest === 0) return applyLanguage(settings.language)
 })
 
-// 设置变更即时切换语言
-window.api.settings.onChanged((s) => {
-  const next = resolveLanguage(s.language)
-  if (i18n.language !== next) i18n.changeLanguage(next)
-})
+function refreshSystemLanguage(): void {
+  if (languageInitialized && languageSetting === 'system') void applyLanguage(languageSetting)
+}
+window.addEventListener('focus', refreshSystemLanguage)
+window.addEventListener('languagechange', refreshSystemLanguage)
 
 export default i18n
