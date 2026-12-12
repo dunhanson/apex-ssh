@@ -21,8 +21,6 @@ SSH terminal · SFTP · Host monitoring · Encrypted backups and sync
 
 </div>
 
-The screenshot shows the v0.1.5 connection launcher with sample hosts.
-
 ## ✨ Features
 
 <table>
@@ -58,21 +56,21 @@ The screenshot shows the v0.1.5 connection launcher with sample hosts.
   </tr>
   <tr>
     <td width="50%">
-      <h3>Connection Launcher</h3>
+      <h3>🚀 Connection Launcher</h3>
       Search saved hosts, reopen recent connections, or enter <code>user@host</code> to prefill a new connection. Select SFTP to open the file panel after connecting.
     </td>
     <td width="50%">
-      <h3>Host Monitoring</h3>
+      <h3>📊 Host Monitoring</h3>
       View recent CPU, memory, disk, and network activity on remote Linux hosts over the existing SSH connection, without a monitoring agent.
     </td>
   </tr>
   <tr>
     <td width="50%">
-      <h3>Cross-device Sync</h3>
+      <h3>🔄 Cross-device Sync</h3>
       Sync hosts and linked credentials through a private GitHub repository or a PostgreSQL or MySQL database you manage. Apex SSH encrypts the sync data locally before uploading it.
     </td>
     <td width="50%">
-      <h3>App Updates</h3>
+      <h3>⬆️ App Updates</h3>
       The Windows installer edition checks for and downloads updates in the background. When the main window shows <strong>Update ready</strong>, you can read the full release notes in your interface language, defer the update, or restart to install it.
     </td>
   </tr>
