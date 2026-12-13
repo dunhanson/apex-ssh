@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Activity, FolderOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { HostConfig, SessionStatus } from '@shared/types'
@@ -15,6 +16,7 @@ import {
 interface SessionInfoBarProps {
   host: HostConfig
   status: SessionStatus
+  tunnelControl?: ReactNode
   sftpOpen: boolean
   onToggleSftp: () => void
   monitorOpen: boolean
@@ -35,7 +37,7 @@ function dotClass(status: SessionStatus): string {
   }
 }
 
-export function SessionInfoBar({ host, status, sftpOpen, onToggleSftp, monitorOpen, onToggleMonitor, onHide }: SessionInfoBarProps) {
+export function SessionInfoBar({ host, status, tunnelControl, sftpOpen, onToggleSftp, monitorOpen, onToggleMonitor, onHide }: SessionInfoBarProps) {
   const { t } = useTranslation()
   const statusText: Record<SessionStatus, string> = {
     connecting: t('infoBar.connecting'),
@@ -54,7 +56,8 @@ export function SessionInfoBar({ host, status, sftpOpen, onToggleSftp, monitorOp
             </span>
             <span className="font-mono text-[10px] text-ghost shrink-0">{statusText[status]}</span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="session-info-actions flex shrink-0 items-center gap-1">
+            {tunnelControl}
             <button
               className={cn('icon-btn', sftpOpen && '!text-fg bg-interaction/[0.06]')}
               title={t('infoBar.sftp')}

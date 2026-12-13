@@ -346,6 +346,11 @@ function registerIpc(): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
+  ipcMain.handle(IPC.SshHostTrustList, () => ssh.hostTrustStore().list())
+  ipcMain.handle(IPC.SshHostTrustRemove, (_e, identity: Parameters<typeof ssh.removeHostTrust>[0]) => ssh.removeHostTrust(identity))
+  ipcMain.on(IPC.SshKeyboardAuthAnswer, (e, sessionId: string, requestId: string, answers: unknown) =>
+    ssh.answerKeyboardAuth(e.sender, sessionId, requestId, answers))
+  ipcMain.on(IPC.SshHostTrustAnswer, (e, sessionId: string, requestId: string, accepted: boolean) => ssh.answerHostTrust(e.sender, sessionId, requestId, accepted))
   ipcMain.handle(IPC.SshConnect, (e, sessionId: string, host: HostConfig, size: TermSize) => {
     ssh.connect(e.sender, sessionId, host, size)
   })
@@ -354,6 +359,11 @@ function registerIpc(): void {
     ssh.resize(sessionId, cols, rows)
   )
   ipcMain.on(IPC.SshDisconnect, (_e, sessionId: string) => ssh.disconnect(sessionId))
+  ipcMain.handle(IPC.SshTunnelAction, async (e, sessionId: string, action: Parameters<typeof ssh.tunnelAction>[2]) => {
+    const states = await ssh.tunnelAction(e.sender, sessionId, action)
+    if (action.type === 'save') notifyLocalChange()
+    return states
+  })
   ipcMain.handle(IPC.SshExec, (_e, sessionId: string, command: string) => ssh.exec(sessionId, command))
 
   ipcMain.on(IPC.WindowMinimize, (e) => BrowserWindow.fromWebContents(e.sender)?.minimize())

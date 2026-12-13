@@ -1,10 +1,18 @@
 import { Client, ClientChannel, ConnectConfig } from 'ssh2'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { app } from 'electron'
+import { join } from 'node:path'
+import { HostTrustStore, identifyHost } from './host-trust'
+import type { HostTrustRequest, HostIdentity, KeyboardAuthChallenge } from '@shared/types'
 import { readFileSync } from 'node:fs'
 import type { WebContents } from 'electron'
 import type { HostConfig, SessionStatus, SshExecResult, TermSize } from '@shared/types'
 import { IPC } from '@shared/types'
 import { addRecent } from './recents'
+import { SessionTunnels } from './session-tunnels'
+import type { TunnelAction } from '@shared/types'
+import { listHosts, updateHost } from './hosts'
+import { resolveJumpPath } from '@shared/jump-path'
 import { resolveKeyPassphrase, resolveKeyPath, resolvePassword } from './credentials'
 
 /**
@@ -19,6 +27,13 @@ interface Session {
   wc: WebContents
   host: HostConfig
   directoryProbe: DirectoryProbe | null
+  trust?: { request: HostTrustRequest; verify: (accepted: boolean) => void }
+  trustError?: string
+  keyboardAuth?: { request: KeyboardAuthChallenge; finish: (answers: string[]) => void }
+  keyboardAuthRounds?: number
+  tunnels?: SessionTunnels
+  jumpClients: Client[]
+  jumpStreams: ClientChannel[]
 }
 
 interface DirectoryProbe {
@@ -57,12 +72,12 @@ function cancelDirectoryProbe(session: Session, message: string): void {
   probe.reject(new Error(message))
 }
 
-function buildConnectConfig(host: HostConfig, size: TermSize): ConnectConfig {
+function buildConnectConfig(host: HostConfig): ConnectConfig {
   const base: ConnectConfig = {
     host: host.host,
     port: host.port,
     username: host.username,
-    readyTimeout: 10000,
+    tryKeyboard: true,
     // 禁用交互式调试输出，保持默认算法协商
     debug: undefined
   }
@@ -71,8 +86,8 @@ function buildConnectConfig(host: HostConfig, size: TermSize): ConnectConfig {
     const password = host.auth.passwordId
       ? resolvePassword(host.auth.passwordId)
       : host.auth.password
-    if (!password) throw new Error('密码不可用（凭证库条目缺失或解密失败）')
-    return { ...base, password }
+    if (host.auth.passwordId && !password) throw new Error('密码不可用（凭证库条目缺失或解密失败）')
+    return password ? { ...base, password } : base
   }
   const keyPath = host.auth.keyId ? resolveKeyPath(host.auth.keyId) : host.auth.privateKeyPath
   if (!keyPath) throw new Error('私钥不可用（凭证库条目缺失）')
@@ -90,10 +105,11 @@ export function connect(wc: WebContents, sessionId: string, host: HostConfig, si
   disconnect(sessionId)
 
   const client = new Client()
-  const session: Session = { client, stream: null, wc, host, directoryProbe: null }
+  const session: Session = { client, stream: null, wc, host, directoryProbe: null, jumpClients: [], jumpStreams: [] }
   sessions.set(sessionId, session)
   sendStatus(session, sessionId, 'connecting')
 
+  attachKeyboardAuth(client, session, sessionId, host)
   client
     .on('ready', () => {
       if (!isCurrentSession(sessionId, session)) {
@@ -106,7 +122,7 @@ export function connect(wc: WebContents, sessionId: string, host: HostConfig, si
           if (err) {
             if (isCurrentSession(sessionId, session)) {
               sendStatus(session, sessionId, 'error', err.message)
-              sessions.delete(sessionId)
+              disposeSession(sessionId, session)
             }
             client.end()
             return
@@ -134,11 +150,24 @@ export function connect(wc: WebContents, sessionId: string, host: HostConfig, si
             cancelDirectoryProbe(session, 'SSH 通道已关闭')
             if (isCurrentSession(sessionId, session)) {
               sendStatus(session, sessionId, 'closed')
-              sessions.delete(sessionId)
+              disposeSession(sessionId, session)
             }
             client.end()
           })
           if (isCurrentSession(sessionId, session)) {
+            try {
+              const saved = listHosts().find((entry) => entry.id === host.id)
+              session.tunnels = new SessionTunnels(client, saved?.tunnels, (rules) => {
+                send(session.wc, IPC.SshTunnelChanged, { sessionId, rules })
+              }, (tunnels) => {
+                const current = listHosts().find((entry) => entry.id === host.id)
+                if (!current) throw new Error('请先保存主机，再保存隧道规则')
+                updateHost(current.id, { ...current, tunnels })
+              })
+              session.tunnels.autoStart()
+            } catch {
+              // 无效旧配置不能中断已经建立的 SSH 会话。
+            }
             sendStatus(session, sessionId, 'connected')
             addRecent(host)
           }
@@ -148,27 +177,170 @@ export function connect(wc: WebContents, sessionId: string, host: HostConfig, si
     .on('error', (err) => {
       cancelDirectoryProbe(session, err.message)
       if (isCurrentSession(sessionId, session)) {
-        sendStatus(session, sessionId, 'error', err.message)
-        sessions.delete(sessionId)
+        const error = session.trustError ?? err.message
+        const message = session.jumpClients.length ? `目标（${host.host}:${host.port}）连接失败：${error}` : error
+        sendStatus(session, sessionId, 'error', message)
+        disposeSession(sessionId, session)
       }
     })
     .on('close', () => {
       // 仅在还未通过 stream close 上报过时兜底
       if (isCurrentSession(sessionId, session)) {
         sendStatus(session, sessionId, 'closed')
-        sessions.delete(sessionId)
+        disposeSession(sessionId, session)
       }
     })
 
-  try {
-    client.connect(buildConnectConfig(host, size))
-  } catch (err) {
-    // 私钥读取失败等同步异常
-    if (isCurrentSession(sessionId, session)) {
-      sendStatus(session, sessionId, 'error', err instanceof Error ? err.message : String(err))
-      sessions.delete(sessionId)
-    }
+  void connectThroughPath(session, sessionId).catch((error: unknown) => {
+    if (!isCurrentSession(sessionId, session)) return
+    sendStatus(session, sessionId, 'error', session.trustError ?? (error instanceof Error ? error.message : String(error)))
+    disposeSession(sessionId, session)
+  })
+}
+
+function attachKeyboardAuth(client: Client, session: Session, sessionId: string, host: HostConfig): void {
+  client.on('keyboard-interactive', (name, instructions, _language, prompts, finish) => {
+      if (!isCurrentSession(sessionId, session)) return
+      session.keyboardAuthRounds = (session.keyboardAuthRounds ?? 0) + 1
+      if (session.keyboardAuthRounds > 12 || session.wc.isDestroyed()) {
+        sendStatus(session, sessionId, 'error', '连接验证超出轮次限制或窗口已关闭')
+        disconnect(sessionId)
+        return
+      }
+      if (prompts.length === 0) {
+        finish([])
+        return
+      }
+      const request = { sessionId, requestId: randomUUID(), address: `${host.username}@${host.host}:${host.port}`, name, instructions, prompts: prompts.map(({ prompt, echo }) => ({ prompt, echo: echo === true })) }
+      session.keyboardAuth = { request, finish }
+      send(session.wc, IPC.SshKeyboardAuthChallenge, request)
+    })
+}
+
+function verifiedConfig(session: Session, sessionId: string, host: HostConfig): ConnectConfig {
+  return {
+    ...buildConnectConfig(host),
+    readyTimeout: 120000,
+      hostVerifier: (key: Buffer, verify: (accepted: boolean) => void) => {
+        try {
+          const identity = identifyHost(host.host, host.port, key)
+          const previous = hostTrustStore().find(identity.host, identity.port)
+          if (previous?.fingerprint === identity.fingerprint) {
+            verify(true)
+            return
+          }
+          const request = { sessionId, requestId: randomUUID(), identity, previous }
+          if (previous) {
+            session.trustError = '主机指纹已变更，连接已拒绝'
+            send(session.wc, IPC.SshHostTrustRequest, request)
+            verify(false)
+            return
+          }
+          session.trust = { request, verify }
+          send(session.wc, IPC.SshHostTrustRequest, request)
+        } catch {
+          session.trustError = '无法读取主机信任记录，连接已拒绝'
+          verify(false)
+        }
+      }
   }
+}
+
+async function connectThroughPath(session: Session, sessionId: string): Promise<void> {
+  const hops = resolveJumpPath(session.host, session.host.jumps?.length ? listHosts() : [])
+  let sock: ClientChannel | undefined
+  for (const [index, hop] of hops.entries()) {
+    const stage = `跳板 ${index + 1}（${hop.host}:${hop.port}）`
+    sendStatus(session, sessionId, 'connecting', `正在连接${stage}`)
+    const client = new Client()
+    session.jumpClients.push(client)
+    attachKeyboardAuth(client, session, sessionId, hop)
+    await new Promise<void>((resolve, reject) => {
+      client.once('ready', resolve)
+      client.on('error', (error) => {
+        const message = `${stage}连接失败：${session.trustError ?? error.message}`
+        if (isCurrentSession(sessionId, session)) {
+          sendStatus(session, sessionId, 'error', message)
+          disposeSession(sessionId, session)
+        }
+        reject(new Error(message))
+      })
+      client.once('close', () => {
+        const message = `${stage}连接已关闭`
+        if (isCurrentSession(sessionId, session)) {
+          sendStatus(session, sessionId, 'error', message)
+          disposeSession(sessionId, session)
+        }
+        reject(new Error(message))
+      })
+      try {
+        client.connect({ ...verifiedConfig(session, sessionId, hop), sock })
+      } catch (error) {
+        reject(new Error(`${stage}连接失败：${error instanceof Error ? error.message : String(error)}`))
+      }
+    })
+    if (!isCurrentSession(sessionId, session)) return
+    const next = hops[index + 1] ?? session.host
+    const nextStage = index + 1 < hops.length ? `跳板 ${index + 2}` : '目标'
+    sock = await new Promise<ClientChannel>((resolve, reject) => {
+      client.forwardOut('127.0.0.1', 0, next.host, next.port, (error, channel) => {
+        if (error) reject(new Error(`${stage}无法建立到${nextStage}的通道：${error.message}`))
+        else if (!isCurrentSession(sessionId, session)) {
+          channel.destroy()
+          reject(new Error('会话已关闭'))
+        } else {
+          session.jumpStreams.push(channel)
+          resolve(channel)
+        }
+      })
+    })
+  }
+  if (!isCurrentSession(sessionId, session)) return
+  if (hops.length) sendStatus(session, sessionId, 'connecting', `正在连接目标（${session.host.host}:${session.host.port}）`)
+  session.client.connect({ ...verifiedConfig(session, sessionId, session.host), sock })
+}
+
+export function answerKeyboardAuth(wc: WebContents, sessionId: string, requestId: string, answers: unknown): void {
+  const session = sessions.get(sessionId)
+  const pending = session?.keyboardAuth
+  if (!session || session.wc !== wc || pending?.request.requestId !== requestId) return
+  if (answers === null) {
+    session.keyboardAuth = undefined
+    sendStatus(session, sessionId, 'error', '已取消连接验证')
+    disconnect(sessionId)
+    return
+  }
+  if (!Array.isArray(answers) || answers.length !== pending.request.prompts.length ||
+      !answers.every((answer) => typeof answer === 'string')) return
+  session.keyboardAuth = undefined
+  pending.finish(answers)
+}
+
+export function hostTrustStore(): HostTrustStore {
+  return new HostTrustStore(join(app.getPath('userData'), 'known_hosts.json'))
+}
+
+export function removeHostTrust(identity: HostIdentity): void {
+  hostTrustStore().remove(identity)
+}
+
+export function answerHostTrust(wc: WebContents, sessionId: string, requestId: string, accepted: boolean): void {
+  const session = sessions.get(sessionId)
+  const pending = session?.trust
+  if (!session || session.wc !== wc || !pending || pending.request.requestId !== requestId) return
+  session.trust = undefined
+  if (accepted === true) {
+    try {
+      hostTrustStore().trust(pending.request.identity)
+    } catch {
+      session.trustError = '无法保存主机信任记录，连接已拒绝'
+      pending.verify(false)
+      return
+    }
+  } else {
+    session.trustError = '已取消主机身份确认'
+  }
+  pending.verify(accepted === true)
 }
 
 export function write(sessionId: string, data: string): void {
@@ -236,17 +408,27 @@ export function resize(sessionId: string, cols: number, rows: number): void {
   sessions.get(sessionId)?.stream?.setWindow(rows, cols, 0, 0)
 }
 
+export function tunnelAction(wc: WebContents, sessionId: string, action: TunnelAction) {
+  const session = sessions.get(sessionId)
+  if (session?.wc !== wc || !session.tunnels) throw new Error('隧道会话不可用')
+  return session.tunnels.action(action)
+}
+
 export function disconnect(sessionId: string): void {
   const session = sessions.get(sessionId)
   if (!session) return
+  if (session.trust || session.keyboardAuth) sendStatus(session, sessionId, 'closed')
+  disposeSession(sessionId, session)
+}
+
+function disposeSession(sessionId: string, session: Session): void {
   sessions.delete(sessionId)
   cancelDirectoryProbe(session, '会话已断开')
-  try {
-    session.stream?.close()
-  } catch {
-    /* 通道可能已关闭 */
-  }
-  session.client.end()
+  session.tunnels?.dispose()
+  session.stream?.destroy()
+  session.client.destroy()
+  for (const stream of session.jumpStreams.reverse()) stream.destroy()
+  for (const client of session.jumpClients.reverse()) client.destroy()
 }
 
 /** 应用退出前断开全部会话 */

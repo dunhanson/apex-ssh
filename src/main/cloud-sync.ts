@@ -49,6 +49,8 @@ import {
   upsertPasswordForSync
 } from './credentials'
 import { GitHubSyncError, GitHubSyncRepository, gitHubKeyCheckId, type GitHubSyncConnection } from './github-sync'
+import { parseTunnelRules } from '@shared/tunnel-rules'
+import { parseJumpHosts } from '@shared/jump-path'
 import { deleteHostForSync, listHosts, upsertHostForSync } from './hosts'
 
 /**
@@ -465,6 +467,17 @@ function collectLocalRecords(syncKey: string): Map<string, CollectedRecord> {
         payloadHost = { ...host, auth: { type: 'key' } }
       }
     }
+    for (const jump of host.jumps ?? []) {
+      if (jump.type !== 'direct') continue
+      if (jump.auth.type === 'password' && jump.auth.passwordId) {
+        const credential = exportPasswordCredential(jump.auth.passwordId)
+        if (credential) collect(`password:${credential.id}`, 'password', credential)
+      }
+      if (jump.auth.type === 'key') {
+        const credential = exportKeyCredential(jump.auth.keyId)
+        if (credential) collect(`key:${credential.id}`, 'key', credential)
+      }
+    }
     collect(`host:${host.id}`, 'host', payloadHost)
   }
   return records
@@ -489,6 +502,14 @@ function asSyncHost(value: unknown): HostConfig | null {
   const auth = raw.auth
   if (!auth || typeof auth !== 'object') return null
   const authRaw = auth as Record<string, unknown>
+  let tunnels: HostConfig['tunnels']
+  let jumps: HostConfig['jumps']
+  try {
+    jumps = parseJumpHosts(raw.jumps)
+    tunnels = parseTunnelRules(raw.tunnels)
+  } catch {
+    return null
+  }
   const base = {
     id,
     label,
@@ -497,6 +518,8 @@ function asSyncHost(value: unknown): HostConfig | null {
       : {}),
     host,
     port: raw.port as number,
+    ...(jumps ? { jumps } : {}),
+    ...(tunnels ? { tunnels } : {}),
     username,
     ...(typeof raw.group === 'string' && raw.group ? { group: raw.group.slice(0, 1024) } : {})
   }

@@ -1,3 +1,4 @@
+import { TunnelPanel } from '@/components/TunnelPanel'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -25,6 +26,7 @@ interface SessionState {
   sessionId: string
   host: HostConfig
   status: SessionStatus
+  connectionStage?: string
 }
 
 /** 断线自动重连参数：指数退避 2s/4s/8s，最多 3 次 */
@@ -125,7 +127,7 @@ export default function App() {
       const handle = getTerminal(sessionId)
       const size = handle ? { cols: handle.term.cols, rows: handle.term.rows } : { cols: 80, rows: 24 }
       setSessions((prev) =>
-        prev.map((s) => (s.sessionId === sessionId ? { ...s, status: 'connecting' } : s))
+        prev.map((s) => (s.sessionId === sessionId ? { ...s, status: 'connecting', connectionStage: undefined } : s))
       )
       handle?.term.write('\r\n\x1b[90m—— 正在连接… ——\x1b[0m\r\n')
       window.api.ssh.connect(sessionId, session.host, size)
@@ -160,7 +162,7 @@ export default function App() {
   useEffect(() => {
     return window.api.ssh.onStatus((ev) => {
       setSessions((prev) =>
-        prev.map((s) => (s.sessionId === ev.sessionId ? { ...s, status: ev.status } : s))
+        prev.map((s) => (s.sessionId === ev.sessionId ? { ...s, status: ev.status, connectionStage: ev.status === 'connecting' ? ev.message : undefined } : s))
       )
       if (ev.status === 'connected') {
         wasConnectedRef.current.add(ev.sessionId)
@@ -665,10 +667,18 @@ export default function App() {
         className="settings-pane h-full flex flex-col min-w-0"
         onMouseDownCapture={() => setFocusSide(side)}
       >
+        {active?.connectionStage && (
+          <div role="status" className="shrink-0 break-all border-b border-line px-4 py-2 text-xs text-dim">
+            {active.connectionStage}
+          </div>
+        )}
         {settings.showSessionInfoBar && active && !activeIsBlank && (
           <SessionInfoBar
             host={active.host}
             status={active.status}
+            tunnelControl={active.status === 'connected' && <TunnelPanel key={active.sessionId}
+              sessionId={active.sessionId} canSave={hosts.some((host) => host.id === active.host.id)}
+              onSaved={() => { void window.api.hosts.list().then(setHosts) }} />}
             sftpOpen={!!sftpOpen[active.sessionId]}
             onToggleSftp={() =>
               setSftpOpen((prev) => {

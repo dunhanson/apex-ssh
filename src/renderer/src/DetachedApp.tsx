@@ -1,3 +1,4 @@
+import { TunnelPanel } from '@/components/TunnelPanel'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,6 +25,7 @@ export default function DetachedApp({ sessionId }: DetachedAppProps) {
   const { t } = useTranslation()
   const settings = useSettings()
   const [info, setInfo] = useState<DetachedSessionInfo | null>(null)
+  const [connectionStage, setConnectionStage] = useState<string>()
   const [status, setStatus] = useState<SessionStatus>('connecting')
   const [missing, setMissing] = useState(false)
   const [sftpOpen, setSftpOpen] = useState(false)
@@ -74,6 +76,7 @@ export default function DetachedApp({ sessionId }: DetachedAppProps) {
     return window.api.ssh.onStatus((ev) => {
       if (ev.sessionId !== sessionId) return
       setStatus(ev.status)
+      setConnectionStage(ev.status === 'connecting' ? ev.message : undefined)
       if (ev.status === 'error') toast.error(t('toast.connectFailed', { message: ev.message ?? t('common.unknown') }))
     })
   }, [sessionId])
@@ -124,10 +127,17 @@ export default function DetachedApp({ sessionId }: DetachedAppProps) {
           }
         }}
       />
+      {connectionStage && (
+        <div role="status" className="shrink-0 break-all border-b border-line px-4 py-2 text-xs text-dim">
+          {connectionStage}
+        </div>
+      )}
       {settings.showSessionInfoBar && info && (
         <SessionInfoBar
           host={info.host}
           status={status}
+          tunnelControl={status === 'connected' && <TunnelPanel key={info.sessionId}
+            sessionId={info.sessionId} canSave={Boolean(info.host.id)} />}
           sftpOpen={sftpOpen}
           onToggleSftp={toggleSftp}
           monitorOpen={monitorOpen}

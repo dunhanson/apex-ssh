@@ -7,6 +7,8 @@ import {
 import { execFile as execFileCallback } from 'node:child_process'
 import { chmodSync, promises as fsp } from 'node:fs'
 import { promisify } from 'node:util'
+import { parseTunnelRules } from '@shared/tunnel-rules'
+import { parseJumpHosts } from '@shared/jump-path'
 import type { EncryptedBackupStats, HostConfig, HostGroup } from '@shared/types'
 
 const execFile = promisify(execFileCallback)
@@ -249,6 +251,8 @@ function parseHost(rawValue: unknown, index: number): HostConfig {
     host: requiredString(raw.host, 'host.host', 1024),
     port: port as number,
     username: requiredString(raw.username, 'host.username', 1024),
+    ...(raw.tunnels !== undefined ? { tunnels: parseTunnelRules(raw.tunnels) } : {}),
+    ...(raw.jumps !== undefined ? { jumps: parseJumpHosts(raw.jumps) } : {}),
     ...(typeof raw.group === 'string' && raw.group
       ? { group: boundedString(raw.group, 'host.group', 1024) }
       : {})
@@ -325,6 +329,15 @@ export function parseCompleteBackupPayload(value: unknown): CompleteBackupPayloa
   const passwordIds = new Set(passwords.map((entry) => entry.id))
   const keyIds = new Set(keys.map((entry) => entry.id))
   for (const host of hosts) {
+    for (const jump of host.jumps ?? []) {
+      if (jump.type !== 'direct') continue
+      if (jump.auth.type === 'password' && jump.auth.passwordId && !passwordIds.has(jump.auth.passwordId)) {
+        throw new Error('完整备份包含无法解析的跳板密码引用')
+      }
+      if (jump.auth.type === 'key' && !keyIds.has(jump.auth.keyId)) {
+        throw new Error('完整备份包含无法解析的跳板私钥引用')
+      }
+    }
     if (host.auth.type === 'password' && host.auth.passwordId && !passwordIds.has(host.auth.passwordId)) {
       throw new Error('完整备份包含无法解析的密码引用')
     }
