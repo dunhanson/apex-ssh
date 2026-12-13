@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { ArrowLeft, Check, ChevronDown, FileKey, FolderOpen } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, FolderOpen, Plus, Upload, X } from 'lucide-react'
 import type { AuthConfig, HostConfig, HostInput, KeyEntry, PasswordMeta, SshConfigEntry } from '@shared/types'
+import { resolveJumpPath } from '@shared/jump-path'
+import { JumpHostFields, type JumpRow } from './JumpHostFields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NumberInput } from '@/components/ui/number-input'
@@ -23,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 /**
  * 连接弹窗：新建 / 编辑双模式。
@@ -147,6 +149,9 @@ export function ConnectionDialog({
   const [keyId, setKeyId] = useState('')
   const [passphrase, setPassphrase] = useState('')
 
+  const [jumpRows, setJumpRows] = useState<JumpRow[]>([])
+  const [jumpEnabled, setJumpEnabled] = useState(false)
+
   const [storeKeys, setStoreKeys] = useState<KeyEntry[]>([])
   const [storePasswords, setStorePasswords] = useState<PasswordMeta[]>([])
   const [importOpen, setImportOpen] = useState(false)
@@ -162,9 +167,11 @@ export function ConnectionDialog({
   )
 
   const reset = () => {
+    setJumpEnabled(false)
+    setJumpRows([])
     setHostValue('')
     setPort('22')
-    setUsername('')
+    setUsername('root')
     setLabel('')
     setDescription('')
     setGroup('')
@@ -180,6 +187,8 @@ export function ConnectionDialog({
   }
 
   const fillFromHost = (h: HostConfig) => {
+    setJumpEnabled(Boolean(h.jumps?.length))
+    setJumpRows((h.jumps ?? []).map((value) => ({ id: crypto.randomUUID(), value })))
     setHostValue(h.host)
     setPort(String(h.port))
     setUsername(h.username)
@@ -214,14 +223,27 @@ export function ConnectionDialog({
     }
   }, [open, host, isEdit, initialAddress, initialGroup])
 
+  const jumps = jumpEnabled ? jumpRows.map((row) => row.value) : undefined
+  let jumpError = ''
+  if (jumpEnabled) {
+    try {
+      if (!jumps?.length) throw new Error(t('jump.empty'))
+      resolveJumpPath({
+        id: host?.id ?? '', label, host: hostValue, port: Number(port), username,
+        auth: { type: 'password' }, jumps
+      }, existingHosts)
+    } catch (error) {
+      jumpError = error instanceof Error ? error.message : t('jump.invalid')
+    }
+  }
+
   const valid =
+    !jumpError &&
     hostValue.trim() !== '' &&
     username.trim() !== '' &&
     Number(port) > 0 &&
     (authType === 'password'
-      ? pwSource === 'direct'
-        ? password !== ''
-        : passwordId !== ''
+      ? pwSource === 'direct' || passwordId !== ''
       : keySource === 'file'
         ? privateKeyPath !== ''
         : keyId !== '')
@@ -242,7 +264,8 @@ export function ConnectionDialog({
       port: Number(port),
       username: username.trim(),
       group: group.trim() || undefined,
-      auth
+      auth,
+      jumps
     }
   }
 
@@ -290,8 +313,8 @@ export function ConnectionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
-          <DialogHeader className="flex flex-row items-center gap-2.5 pr-12">
+        <DialogContent className="connection-editor" aria-describedby="connection-editor-description">
+          <DialogHeader className="connection-editor-header">
             {onBack && (
               <button
                 className="icon-btn -ml-1"
@@ -302,271 +325,286 @@ export function ConnectionDialog({
                 <ArrowLeft className="size-3.5" />
               </button>
             )}
-            <DialogTitle>{isEdit ? t('newConn.editTitle') : t('newConn.title')}</DialogTitle>
+            <div>
+              <DialogTitle>{isEdit ? t('newConn.editTitle') : t('newConn.title')}</DialogTitle>
+              <p id="connection-editor-description">{t(isEdit ? 'newConn.editDescription' : 'newConn.createDescription')}</p>
+            </div>
           </DialogHeader>
-          <DialogBody>
-            {/* SSH Config 导入入口：编辑模式下不显示 */}
-            {!isEdit && (
-              <button
-                type="button"
-                className="w-full flex items-center gap-2 px-3 py-2 border border-dashed border-line-strong rounded-sm text-dim font-mono text-[11px] cursor-pointer outline-none transition-colors hover:border-interaction/20 hover:text-fg"
-                onClick={openImport}
-              >
-                <FileKey className="size-3.5 shrink-0" />
-                {t('newConn.importConfig')}
-              </button>
-            )}
-
-            <div className="grid grid-cols-[1fr_96px] gap-2.5">
-              <div>
-                <Label htmlFor="nc-host">{t('newConn.host')}</Label>
-                <Input
-                  id="nc-host"
-                  placeholder={t('newConn.hostPlaceholder')}
-                  value={hostValue}
-                  onChange={(e) => setHostValue(e.target.value)}
-                  autoFocus
-                />
-              </div>
-              <div>
-                <Label htmlFor="nc-port">{t('newConn.port')}</Label>
-                <NumberInput
-                  id="nc-port"
-                  min={1}
-                  max={65535}
-                  step={1}
-                  value={port}
-                  incrementLabel={t('common.increaseValue')}
-                  decrementLabel={t('common.decreaseValue')}
-                  onValueChange={setPort}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <Label htmlFor="nc-username">{t('newConn.username')}</Label>
-                <Input
-                  id="nc-username"
-                  placeholder={t('newConn.usernamePlaceholder')}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label htmlFor="nc-label">{t('newConn.label')}</Label>
-                <Input
-                  id="nc-label"
-                  placeholder={t('newConn.labelPlaceholder')}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-              </div>
-            </div>
-            <div
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) setGroupOpen(false)
-              }}
-            >
-              <Label htmlFor="nc-group">{t('newConn.group')}</Label>
-              <div className="relative">
-                <Input
-                  id="nc-group"
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-expanded={groupOpen}
-                  aria-controls="nc-group-options"
-                  placeholder={t('newConn.groupPlaceholder')}
-                  value={group}
-                  className="pr-9"
-                  onChange={(e) => setGroup(e.target.value)}
-                  onFocus={() => groupOptions.length > 0 && setGroupOpen(true)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowDown' && groupOptions.length > 0) {
-                      event.preventDefault()
-                      setGroupOpen(true)
-                    }
-                    if (event.key === 'Escape') setGroupOpen(false)
-                  }}
-                />
-                {groupOptions.length > 0 && (
-                  <button
-                    type="button"
-                    className="absolute inset-y-px right-px w-8 flex items-center justify-center text-ghost hover:text-fg transition-colors cursor-pointer outline-none"
-                    aria-label={t('newConn.group')}
-                    aria-expanded={groupOpen}
-                    aria-controls="nc-group-options"
-                    onClick={() => setGroupOpen((current) => !current)}
-                  >
-                    <ChevronDown className={`size-3.5 transition-transform ${groupOpen ? 'rotate-180' : ''}`} />
-                  </button>
-                )}
-                {groupOpen && groupOptions.length > 0 && (
-                  <div
-                    id="nc-group-options"
-                    role="listbox"
-                    className="absolute z-20 mt-1 w-full max-h-32 overflow-y-auto border border-line-strong rounded-sm bg-raised py-1 shadow-xl"
-                  >
-                    {groupOptions.map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        role="option"
-                        aria-selected={group === option}
-                        className="w-full h-8 px-2.5 flex items-center gap-2 text-left font-sans text-[12px] text-dim hover:bg-interaction/[0.04] hover:text-fg cursor-pointer outline-none"
-                        onClick={() => {
-                          setGroup(option)
-                          setGroupOpen(false)
-                        }}
-                      >
-                        <span className="flex-1 truncate">{option}</span>
-                        {group === option && <Check className="size-3 text-fg shrink-0" />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div>
-              <Label htmlFor="nc-description">{t('newConn.description')}</Label>
-              <textarea
-                id="nc-description"
-                rows={2}
-                placeholder={t('newConn.descriptionPlaceholder')}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="w-full min-h-[58px] max-h-28 resize-y bg-surface border border-line rounded-sm px-2.5 py-[7px] font-sans text-[12.5px] leading-5 text-fg outline-none transition-colors duration-100 placeholder:text-faint focus:border-interaction/20"
-              />
-            </div>
-
-            <div>
-              <Label>{t('newConn.authMethod')}</Label>
-              <ToggleGroup
-                type="single"
-                value={authType}
-                aria-label={t('newConn.authMethod')}
-                onValueChange={(value) => {
-                  if (value) setAuthType(value as 'password' | 'key')
-                }}
-              >
-                <ToggleGroupItem value="key">{t('newConn.key')}</ToggleGroupItem>
-                <ToggleGroupItem value="password">{t('newConn.password')}</ToggleGroupItem>
-              </ToggleGroup>
-            </div>
-
-            {authType === 'password' ? (
-              <>
+          <DialogBody className="connection-editor-body">
+            <section className="connection-editor-section">
+              <div className="connection-editor-heading">
                 <div>
-                  <Label htmlFor="nc-password-source">{t('newConn.passwordSource')}</Label>
-                  <ConnectionSelect
-                    id="nc-password-source"
-                    value={pwSource}
-                    options={[
-                      { value: 'direct', label: t('newConn.passwordDirect') },
-                      { value: 'store', label: t('newConn.passwordFromStore') }
-                    ]}
-                    onValueChange={(value) => setPwSource(value as 'direct' | 'store')}
-                  />
+                  <h3>{t('newConn.connectionInfo')}</h3>
+                  <p>{t('newConn.connectionHelp')}</p>
                 </div>
-                {pwSource === 'direct' ? (
-                  <div>
-                    <Label htmlFor="nc-password">{t('newConn.passwordLabel')}</Label>
-                    <Input
-                      id="nc-password"
-                      type="password"
-                      placeholder={t('newConn.passwordPlaceholder')}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <Label>{t('newConn.passwordLabel')}</Label>
-                    {storePasswords.length === 0 ? (
-                      <div className="px-2.5 py-2 font-mono text-[11px] text-ghost">
-                        {t('newConn.passwordEmpty')}
-                      </div>
-                    ) : (
-                      <ConnectionSelect
-                        value={passwordId}
-                        placeholder="—"
-                        options={storePasswords.map((passwordEntry) => ({
-                          value: passwordEntry.id,
-                          label: passwordEntry.label
-                        }))}
-                        onValueChange={setPasswordId}
-                      />
-                    )}
-                  </div>
+                {!isEdit && (
+                  <Button type="button" variant="secondary" onClick={openImport}>
+                    <Upload data-icon="inline-start" aria-hidden="true" />{t('newConn.importConfig')}
+                  </Button>
                 )}
-              </>
-            ) : (
-              <>
+              </div>
+              <div className="connection-editor-fields">
                 <div>
-                  <Label htmlFor="nc-key-source">{t('newConn.keySource')}</Label>
-                  <ConnectionSelect
-                    id="nc-key-source"
-                    value={keySource}
-                    options={[
-                      { value: 'file', label: t('newConn.keyFromFile') },
-                      { value: 'store', label: t('newConn.keyFromStore') }
-                    ]}
-                    onValueChange={(value) => setKeySource(value as 'file' | 'store')}
-                  />
-                </div>
-                {keySource === 'file' ? (
-                  <div>
-                    <Label>{t('newConn.privateKey')}</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        readOnly
-                        placeholder={t('newConn.privateKeyPlaceholder')}
-                        value={privateKeyPath}
-                        className="flex-1 truncate"
-                      />
-                      <Button type="button" size="sm" className="shrink-0" onClick={browseKey}>
-                        {t('common.browse')}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    <Label>{t('newConn.privateKey')}</Label>
-                    {storeKeys.length === 0 ? (
-                      <div className="px-2.5 py-2 font-mono text-[11px] text-ghost">
-                        {t('newConn.keyEmpty')}
-                      </div>
-                    ) : (
-                      <ConnectionSelect
-                        value={keyId}
-                        placeholder="—"
-                        options={storeKeys.map((keyEntry) => ({
-                          value: keyEntry.id,
-                          label: `${keyEntry.name}（${keyEntry.fingerprint}）`
-                        }))}
-                        onValueChange={setKeyId}
-                      />
-                    )}
-                  </div>
-                )}
-                <div>
-                  <Label htmlFor="nc-passphrase">{t('newConn.passphrase')}</Label>
+                  <Label htmlFor="nc-host">{t('newConn.host')}</Label>
                   <Input
-                    id="nc-passphrase"
-                    type="password"
-                    placeholder={t('newConn.passphrasePlaceholder')}
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
+                    id="nc-host"
+                    placeholder={t('newConn.hostPlaceholder')}
+                    value={hostValue}
+                    onChange={(e) => setHostValue(e.target.value)}
+                    autoFocus
                   />
                 </div>
-              </>
-            )}
+                <div>
+                  <Label htmlFor="nc-port">{t('newConn.port')}</Label>
+                  <NumberInput
+                    id="nc-port"
+                    min={1}
+                    max={65535}
+                    step={1}
+                    value={port}
+                    incrementLabel={t('common.increaseValue')}
+                    decrementLabel={t('common.decreaseValue')}
+                    onValueChange={setPort}
+                  />
+                </div>
+                <div className="connection-editor-user">
+                  <Label htmlFor="nc-username">{t('newConn.username')}</Label>
+                  <Input
+                    id="nc-username"
+                    placeholder={t('newConn.usernamePlaceholder')}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                  />
+                </div>
+              </div>
+            </section>
+
+            <section className="connection-editor-section">
+              <h3>{t('newConn.authMethod')}</h3>
+              <p>{t('newConn.authHelp')}</p>
+              <Tabs value={authType} onValueChange={(value) => setAuthType(value as 'password' | 'key')}>
+                <TabsList className="connection-editor-auth-tabs" aria-label={t('newConn.authMethod')}>
+                  <TabsTrigger value="key">{t('newConn.key')}</TabsTrigger>
+                  <TabsTrigger value="password">{t('newConn.password')}</TabsTrigger>
+                </TabsList>
+                <TabsContent value="key" className="connection-editor-auth-fields">
+                    <div>
+                      <Label htmlFor="nc-key-source">{t('newConn.keySource')}</Label>
+                      <ConnectionSelect
+                        id="nc-key-source"
+                        value={keySource}
+                        options={[
+                          { value: 'file', label: t('newConn.keyFromFile') },
+                          { value: 'store', label: t('newConn.keyFromStore') }
+                        ]}
+                        onValueChange={(value) => setKeySource(value as 'file' | 'store')}
+                      />
+                    </div>
+                    {keySource === 'file' ? (
+                      <div>
+                        <Label htmlFor="nc-private-key">{t('newConn.privateKey')}</Label>
+                        <div className="flex gap-2">
+                          <Input id="nc-private-key"
+                            readOnly
+                            placeholder={t('newConn.privateKeyPlaceholder')}
+                            value={privateKeyPath}
+                            className="flex-1 truncate"
+                          />
+                          <Button type="button" variant="secondary" className="shrink-0" onClick={browseKey}>
+                            <FolderOpen data-icon="inline-start" aria-hidden="true" />{t('common.browse')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <Label>{t('newConn.privateKey')}</Label>
+                        {storeKeys.length === 0 ? (
+                          <div className="px-2.5 py-2 font-mono text-[11px] text-ghost">
+                            {t('newConn.keyEmpty')}
+                          </div>
+                        ) : (
+                          <ConnectionSelect
+                            value={keyId}
+                            placeholder="—"
+                            options={storeKeys.map((keyEntry) => ({
+                              value: keyEntry.id,
+                              label: `${keyEntry.name}（${keyEntry.fingerprint}）`
+                            }))}
+                            onValueChange={setKeyId}
+                          />
+                        )}
+                      </div>
+                    )}
+                    <div>
+                      <Label htmlFor="nc-passphrase">{t('newConn.passphrase')}</Label>
+                      <Input
+                        id="nc-passphrase"
+                        type="password"
+                        placeholder={t('newConn.passphrasePlaceholder')}
+                        value={passphrase}
+                        onChange={(e) => setPassphrase(e.target.value)}
+                      />
+                    </div>
+                </TabsContent>
+                <TabsContent value="password" className="connection-editor-auth-fields">
+                    <div>
+                      <Label htmlFor="nc-password-source">{t('newConn.passwordSource')}</Label>
+                      <ConnectionSelect
+                        id="nc-password-source"
+                        value={pwSource}
+                        options={[
+                          { value: 'direct', label: t('newConn.passwordDirect') },
+                          { value: 'store', label: t('newConn.passwordFromStore') }
+                        ]}
+                        onValueChange={(value) => setPwSource(value as 'direct' | 'store')}
+                      />
+                    </div>
+                    {pwSource === 'direct' ? (
+                      <div>
+                        <Label htmlFor="nc-password">{t('newConn.passwordLabel')}</Label>
+                        <Input
+                          id="nc-password"
+                          type="password"
+                          placeholder={t('newConn.passwordPlaceholder')}
+                          aria-describedby="nc-password-hint"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                        />
+                        <p id="nc-password-hint" className="mt-1 text-xs text-faint">{t('newConn.keyboardAuthHint')}</p>
+                      </div>
+                    ) : (
+                      <div>
+                        <Label>{t('newConn.passwordLabel')}</Label>
+                        {storePasswords.length === 0 ? (
+                          <div className="px-2.5 py-2 font-mono text-[11px] text-ghost">
+                            {t('newConn.passwordEmpty')}
+                          </div>
+                        ) : (
+                          <ConnectionSelect
+                            value={passwordId}
+                            placeholder="—"
+                            options={storePasswords.map((passwordEntry) => ({
+                              value: passwordEntry.id,
+                              label: passwordEntry.label
+                            }))}
+                            onValueChange={setPasswordId}
+                          />
+                        )}
+                      </div>
+                    )}
+                </TabsContent>
+              </Tabs>
+            </section>
+            <section className="connection-editor-section">
+              <JumpHostFields
+                enabled={jumpEnabled}
+                onEnabled={setJumpEnabled}
+                rows={jumpRows}
+                onChange={setJumpRows}
+                hosts={existingHosts}
+                passwords={storePasswords}
+                keys={storeKeys}
+                error={jumpError}
+              />
+            </section>
+            <section className="connection-editor-section">
+              <h3>{t('newConn.organize')}</h3>
+              <p>{t('newConn.organizeHelp')}</p>
+              <div className="connection-editor-organize">
+                <div
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setGroupOpen(false)
+                  }}
+                >
+                  <Label htmlFor="nc-group">{t('newConn.group')}</Label>
+                  <div className="relative">
+                    <Input
+                      id="nc-group"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={groupOpen}
+                      aria-controls="nc-group-options"
+                      placeholder={t('newConn.groupPlaceholder')}
+                      value={group}
+                      className="pr-9"
+                      onChange={(e) => setGroup(e.target.value)}
+                      onFocus={() => groupOptions.length > 0 && setGroupOpen(true)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowDown' && groupOptions.length > 0) {
+                          event.preventDefault()
+                          setGroupOpen(true)
+                        }
+                        if (event.key === 'Escape') setGroupOpen(false)
+                      }}
+                    />
+                    {groupOptions.length > 0 && (
+                      <button
+                        type="button"
+                        className="absolute inset-y-px right-px w-8 flex items-center justify-center text-ghost hover:text-fg transition-colors cursor-pointer outline-none"
+                        aria-label={t('newConn.group')}
+                        aria-expanded={groupOpen}
+                        aria-controls="nc-group-options"
+                        onClick={() => setGroupOpen((current) => !current)}
+                      >
+                        <ChevronDown className={`size-3.5 transition-transform ${groupOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                    )}
+                    {groupOpen && groupOptions.length > 0 && (
+                      <div
+                        id="nc-group-options"
+                        role="listbox"
+                        className="absolute z-20 mt-1 w-full max-h-32 overflow-y-auto border border-line-strong rounded-sm bg-raised py-1 shadow-xl"
+                      >
+                        {groupOptions.map((option) => (
+                          <button
+                            key={option}
+                            type="button"
+                            role="option"
+                            aria-selected={group === option}
+                            className="w-full h-8 px-2.5 flex items-center gap-2 text-left font-sans text-[12px] text-dim hover:bg-interaction/[0.04] hover:text-fg cursor-pointer outline-none"
+                            onClick={() => {
+                              setGroup(option)
+                              setGroupOpen(false)
+                            }}
+                          >
+                            <span className="flex-1 truncate">{option}</span>
+                            {group === option && <Check className="size-3 text-fg shrink-0" />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <Label htmlFor="nc-description">{t('newConn.description')}</Label>
+                  <textarea
+                    id="nc-description"
+                    rows={1}
+                    placeholder={t('newConn.descriptionPlaceholder')}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="w-full min-h-[38px] resize-y bg-surface border border-line rounded-sm px-2.5 py-[7px] font-sans text-[12.5px] leading-5 text-fg outline-none transition-colors duration-100 placeholder:text-faint focus:border-interaction/20"
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="nc-label">{t('newConn.label')}</Label>
+                  <Input
+                    id="nc-label"
+                    placeholder={t('newConn.labelPlaceholder')}
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </div>
+              </div>
+            </section>
           </DialogBody>
-          <DialogFooter className="connection-dialog-actions">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              {t('common.cancel')}
+          <DialogFooter className="connection-dialog-actions shrink-0">
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              <X aria-hidden="true" />{t('common.cancel')}
             </Button>
             <Button type="button" variant="solid" disabled={!valid} onClick={handleSubmit}>
-              {isEdit ? t('common.save') : t('common.confirm')}
+              {!isEdit && <Plus aria-hidden="true" />}{isEdit ? t('common.save') : t('newConn.create')}
             </Button>
           </DialogFooter>
         </DialogContent>

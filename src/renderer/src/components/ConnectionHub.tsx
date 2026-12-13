@@ -151,18 +151,20 @@ export function ConnectionHub({
       }}
     >
       <DialogContent
-        className="w-[760px] max-w-[calc(100vw-64px)] max-h-[calc(100vh-88px)] flex flex-col overflow-hidden"
+        className="h-[576px] w-[760px] max-h-[calc(100dvh-32px)] flex flex-col overflow-hidden"
         onKeyDown={handleKeyDown}
       >
-        <DialogHeader className="flex flex-row items-center gap-2.5 py-3.5 pr-12">
+        <DialogHeader className="flex h-[58px] shrink-0 flex-row items-center gap-2.5 px-4 py-0 pr-12">
           <PanelsTopLeft className="size-4 text-dim" strokeWidth={1.5} />
           <DialogTitle className="font-sans text-[16px] leading-6 tracking-normal">{t('connections.title')}</DialogTitle>
           <span className="font-sans text-[11px] leading-4 text-ghost">
             {t('connections.savedCount', { count: hosts.length })}
           </span>
           <div className="flex-1" />
-          <button
-            className="app-no-drag flex items-center gap-1.5 h-7 px-2.5 border border-line-strong rounded-sm font-mono text-[12px] leading-4 text-dim hover:text-fg hover:border-interaction/20 transition-colors cursor-pointer"
+          <Button
+            variant="secondary"
+            size="sm"
+            className="app-no-drag h-8 shrink-0"
             title={t('sidebar.newConnection')}
             onClick={() => {
               onOpenChange(false)
@@ -171,11 +173,11 @@ export function ConnectionHub({
           >
             <Plus className="size-3" />
             {t('sidebar.newConnection')}
-          </button>
+          </Button>
         </DialogHeader>
 
-        <DialogBody className="flex-1 min-h-0 flex flex-col gap-3.5">
-          <div className="h-[42px] flex items-center gap-2.5 px-3 border border-line-strong bg-elevated rounded-sm focus-within:border-interaction/30 transition-colors">
+        <DialogBody className="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3">
+          <div className="h-[38px] shrink-0 flex items-center gap-2.5 px-3 border border-line-strong bg-elevated rounded-sm focus-within:border-interaction/30 transition-colors">
             <Search className="size-3.5 shrink-0 text-ghost" />
             <input
               className="flex-1 min-w-0 bg-transparent border-0 outline-none font-mono text-[14px] leading-5 text-fg placeholder:text-ghost"
@@ -306,7 +308,7 @@ export function ConnectionHub({
           </div>
         </DialogBody>
 
-        <div className="min-h-14 px-4 py-2.5 flex items-center gap-3 border-t border-line shrink-0">
+        <div className="min-h-[49px] px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line shrink-0">
           <button
             className="flex items-center gap-1.5 font-mono text-[11px] leading-4 text-faint hover:text-body transition-colors cursor-pointer"
             onClick={() => {
@@ -331,7 +333,7 @@ export function ConnectionHub({
             {t('connections.hint')}
           </span>
           <Button
-            variant="solid"
+            variant="secondary"
             className="connection-hub-connect"
             disabled={!selectedHost}
             onClick={connectSelected}

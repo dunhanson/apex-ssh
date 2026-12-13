@@ -39,6 +39,14 @@ export function getCompleteBackupStats(): EncryptedBackupStats {
   const passphraseKeyIds = new Set<string>()
 
   for (const host of hosts) {
+    for (const jump of host.jumps ?? []) {
+      if (jump.type !== 'direct') continue
+      if (jump.auth.type === 'password' && jump.auth.passwordId) passwordIds.add(jump.auth.passwordId)
+      if (jump.auth.type === 'key') {
+        keyIds.add(jump.auth.keyId)
+        if (keyMetadata.get(jump.auth.keyId)?.hasPassphrase) passphraseKeyIds.add(jump.auth.keyId)
+      }
+    }
     if (host.auth.type === 'password') {
       if (host.auth.passwordId) passwordIds.add(host.auth.passwordId)
       else if (host.auth.password !== undefined) directPasswords++
@@ -67,6 +75,19 @@ export function createCompleteBackupPayload(): CompleteBackupPayload {
   const passwords = new Map<string, CompletePasswordCredential>()
   const keys = new Map<string, CompleteKeyCredential>()
   const hosts = listHosts().map((host): HostConfig => {
+    for (const jump of host.jumps ?? []) {
+      if (jump.type !== 'direct') continue
+      if (jump.auth.type === 'password' && jump.auth.passwordId) {
+        const credential = exportPasswordCredential(jump.auth.passwordId)
+        if (!credential) throw new Error(`主机「${hostName(host)}」引用的跳板密码不可用`)
+        passwords.set(credential.id, credential)
+      }
+      if (jump.auth.type === 'key') {
+        const credential = exportKeyCredential(jump.auth.keyId)
+        if (!credential) throw new Error(`主机「${hostName(host)}」引用的跳板私钥不可用`)
+        if (!keys.has(credential.id)) keys.set(credential.id, credential)
+      }
+    }
     if (host.auth.type === 'password') {
       if (host.auth.passwordId) {
         const credential = exportPasswordCredential(host.auth.passwordId)
@@ -145,7 +166,20 @@ export async function importCompleteBackupPayload(
   const groupSnapshot = listGroups()
   const imported = await importCompleteCredentials(payload.passwords, payload.keys)
   try {
-    const hosts = payload.hosts.map((host): HostConfig => {
+    const hosts = payload.hosts.map((original): HostConfig => {
+      const jumps = original.jumps?.map((jump) => {
+        if (jump.type === 'saved') return jump
+        if (jump.auth.type === 'key') {
+          const keyId = imported.keyIdMap.get(jump.auth.keyId)
+          if (!keyId) throw new Error('跳板私钥引用重映射失败')
+          return { ...jump, auth: { type: 'key' as const, keyId } }
+        }
+        if (!jump.auth.passwordId) return jump
+        const passwordId = imported.passwordIdMap.get(jump.auth.passwordId)
+        if (!passwordId) throw new Error('跳板密码引用重映射失败')
+        return { ...jump, auth: { type: 'password' as const, passwordId } }
+      })
+      const host: HostConfig = jumps ? { ...original, jumps } : original
       if (host.auth.type === 'password' && host.auth.passwordId) {
         const passwordId = imported.passwordIdMap.get(host.auth.passwordId)
         if (!passwordId) throw new Error('密码引用重映射失败')

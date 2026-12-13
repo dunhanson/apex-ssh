@@ -8,6 +8,31 @@ export type AuthConfig =
   | { type: 'password'; password?: string; passwordId?: string }
   | { type: 'key'; privateKeyPath?: string; keyId?: string; passphrase?: string }
 
+/** 独立跳板引用凭证库或使用键盘交互认证。 */
+export type JumpAuth = { type: 'password'; passwordId?: string } | { type: 'key'; keyId: string }
+
+export type JumpHost =
+  | { type: 'saved'; hostId: string }
+  | { type: 'direct'; host: string; port: number; username: string; auth: JumpAuth }
+
+export type TunnelRule = {
+  id: string
+  port: number
+  autoStart: boolean
+} & ({ kind: 'dynamic' } | { kind: 'local' | 'remote'; target: string; targetPort: number })
+
+export interface TunnelState {
+  rule: TunnelRule
+  status: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed'
+  error?: string
+}
+
+export type TunnelAction =
+  | { type: 'list' }
+  | { type: 'add'; rule: TunnelRule }
+  | { type: 'start' | 'stop' | 'remove'; id: string }
+  | { type: 'save'; autoStart: string[] }
+
 /** 主机配置（M1：密码/密钥随主机直接保存；safeStorage 加密与凭证库属 M4） */
 export interface HostConfig {
   id: string
@@ -18,6 +43,8 @@ export interface HostConfig {
   username: string
   group?: string
   auth: AuthConfig
+  jumps?: JumpHost[]
+  tunnels?: TunnelRule[]
 }
 
 /** 新建主机时的入参（id 由主进程生成） */
@@ -64,6 +91,29 @@ export interface BackupExportOptions {
 export type SessionStatus = 'connecting' | 'connected' | 'error' | 'closed'
 
 /** 主 → 渲染：会话状态变更事件 */
+export interface HostIdentity {
+  host: string
+  port: number
+  algorithm: string
+  fingerprint: string
+}
+
+export interface KeyboardAuthChallenge {
+  sessionId: string
+  requestId: string
+  address: string
+  name: string
+  instructions: string
+  prompts: { prompt: string; echo: boolean }[]
+}
+
+export interface HostTrustRequest {
+  sessionId: string
+  requestId: string
+  identity: HostIdentity
+  previous?: HostIdentity
+}
+
 export interface SessionStatusEvent {
   sessionId: string
   status: SessionStatus
@@ -410,6 +460,14 @@ export const IPC = {
   SshExec: 'ssh:exec',
   SshData: 'ssh:data',
   SshStatus: 'ssh:status',
+  SshTunnelAction: 'ssh:tunnel-action',
+  SshTunnelChanged: 'ssh:tunnel-changed',
+  SshKeyboardAuthChallenge: 'ssh:keyboard-auth-challenge',
+  SshKeyboardAuthAnswer: 'ssh:keyboard-auth-answer',
+  SshHostTrustRequest: 'ssh:host-trust-request',
+  SshHostTrustAnswer: 'ssh:host-trust-answer',
+  SshHostTrustList: 'ssh:host-trust-list',
+  SshHostTrustRemove: 'ssh:host-trust-remove',
   WindowMinimize: 'window:minimize',
   WindowToggleMaximize: 'window:toggle-maximize',
   WindowClose: 'window:close',
@@ -533,7 +591,15 @@ export interface RendererApi {
     /** 订阅终端输出，返回取消订阅函数 */
     onData: (cb: (ev: SessionDataEvent) => void) => () => void
     /** 订阅会话状态变更，返回取消订阅函数 */
+    tunnelAction: (sessionId: string, action: TunnelAction) => Promise<TunnelState[]>
+    onTunnelChanged: (cb: (event: { sessionId: string; rules: TunnelState[] }) => void) => () => void
     onStatus: (cb: (ev: SessionStatusEvent) => void) => () => void
+    onKeyboardAuth: (cb: (request: KeyboardAuthChallenge) => void) => () => void
+    answerKeyboardAuth: (sessionId: string, requestId: string, answers: string[] | null) => void
+    onHostTrust: (cb: (request: HostTrustRequest) => void) => () => void
+    answerHostTrust: (sessionId: string, requestId: string, accepted: boolean) => void
+    listHostTrust: () => Promise<HostIdentity[]>
+    removeHostTrust: (identity: HostIdentity) => Promise<void>
   }
   window: {
     minimize: () => void

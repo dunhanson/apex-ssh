@@ -13,6 +13,11 @@ import type {
   RendererApi,
   SessionDataEvent,
   SessionStatusEvent,
+  TunnelAction,
+  TunnelState,
+  KeyboardAuthChallenge,
+  HostTrustRequest,
+  HostIdentity,
   SftpListResult,
   SshConfigEntry,
   SshExecResult,
@@ -74,6 +79,26 @@ const api: RendererApi = {
         cb({ sessionId: ev.sessionId, data: new Uint8Array(ev.data) })
       ipcRenderer.on(IPC.SshData, listener)
       return () => ipcRenderer.removeListener(IPC.SshData, listener)
+    },
+    answerHostTrust: (sessionId, requestId, accepted) => ipcRenderer.send(IPC.SshHostTrustAnswer, sessionId, requestId, accepted),
+    listHostTrust: () => ipcRenderer.invoke(IPC.SshHostTrustList),
+    removeHostTrust: (identity: HostIdentity) => ipcRenderer.invoke(IPC.SshHostTrustRemove, identity),
+    answerKeyboardAuth: (sessionId, requestId, answers) => ipcRenderer.send(IPC.SshKeyboardAuthAnswer, sessionId, requestId, answers),
+    onKeyboardAuth: (cb) => {
+      const listener = (_e: IpcRendererEvent, request: KeyboardAuthChallenge) => cb(request)
+      ipcRenderer.on(IPC.SshKeyboardAuthChallenge, listener)
+      return () => ipcRenderer.removeListener(IPC.SshKeyboardAuthChallenge, listener)
+    },
+    onHostTrust: (cb) => {
+      const listener = (_e: IpcRendererEvent, request: HostTrustRequest) => cb(request)
+      ipcRenderer.on(IPC.SshHostTrustRequest, listener)
+      return () => ipcRenderer.removeListener(IPC.SshHostTrustRequest, listener)
+    },
+    tunnelAction: (sessionId: string, action: TunnelAction) => ipcRenderer.invoke(IPC.SshTunnelAction, sessionId, action),
+    onTunnelChanged: (cb) => {
+      const listener = (_e: IpcRendererEvent, ev: { sessionId: string; rules: TunnelState[] }) => cb(ev)
+      ipcRenderer.on(IPC.SshTunnelChanged, listener)
+      return () => ipcRenderer.removeListener(IPC.SshTunnelChanged, listener)
     },
     onStatus: (cb) => {
       const listener = (_e: IpcRendererEvent, ev: SessionStatusEvent) => cb(ev)

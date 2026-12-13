@@ -194,8 +194,8 @@ export function CredentialsDialog({ open, onOpenChange, onBack }: CredentialsDia
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader className="flex flex-row items-center gap-2.5 pr-12">
+      <DialogContent className="flex min-h-[min(344px,calc(100dvh-32px))] w-[460px] max-h-[calc(100dvh-32px)] flex-col overflow-hidden">
+        <DialogHeader className="flex h-[54px] shrink-0 flex-row items-center gap-2.5 px-4 py-0 pr-12">
           <button
             className="icon-btn -ml-1"
             title={t('creds.backToConnections')}
@@ -204,11 +204,11 @@ export function CredentialsDialog({ open, onOpenChange, onBack }: CredentialsDia
           >
             <ArrowLeft className="size-3.5" />
           </button>
-          <DialogTitle>{t('creds.title')}</DialogTitle>
+          <DialogTitle className="text-base">{t('creds.title')}</DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="min-h-0 overflow-y-auto px-4 py-4">
           <Tabs value={tab} onValueChange={(v) => setTab(v as 'keys' | 'passwords')}>
-            <TabsList>
+            <TabsList className="w-full max-w-48">
               <TabsTrigger value="keys">{t('creds.tabKeys')}</TabsTrigger>
               <TabsTrigger value="passwords">{t('creds.tabPasswords')}</TabsTrigger>
             </TabsList>
@@ -223,11 +223,11 @@ export function CredentialsDialog({ open, onOpenChange, onBack }: CredentialsDia
                   onChange={(e) => setKeyName(e.target.value)}
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <Button type="button" variant="solid" disabled={!keyName.trim() || busy} onClick={handleGenerate}>
+                  <Button type="button" variant="secondary" disabled={!keyName.trim() || busy} onClick={handleGenerate}>
                     <Plus data-icon="inline-start" />
                     {t('creds.generate')}
                   </Button>
-                  <Button type="button" variant="solid" disabled={busy} onClick={handleImport}>
+                  <Button type="button" variant="secondary" disabled={busy} onClick={handleImport}>
                     <FileKey data-icon="inline-start" />
                     {t('creds.import')}
                   </Button>

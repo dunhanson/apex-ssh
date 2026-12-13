@@ -1,5 +1,7 @@
 import Store from 'electron-store'
 import { randomUUID } from 'node:crypto'
+import { parseTunnelRules } from '@shared/tunnel-rules'
+import { parseJumpHosts, resolveJumpPath } from '@shared/jump-path'
 import type { HostConfig, HostGroup, HostInput, KeyEntry, PasswordMeta } from '@shared/types'
 
 interface CredentialReference {
@@ -136,6 +138,8 @@ export function listHosts(): HostConfig[] {
 }
 
 export function addHost(input: HostInput): HostConfig {
+  const host: HostConfig = { ...input, id: randomUUID(), jumps: parseJumpHosts(input.jumps), tunnels: parseTunnelRules(input.tunnels) }
+  resolveJumpPath(host, listHosts())
   if (input.group?.trim()) {
     const name = cleanGroupName(input.group)
     const groups = listGroups()
@@ -143,7 +147,6 @@ export function addHost(input: HostInput): HostConfig {
       store.set('groups', [...groups, { name, order: groups.length }])
     }
   }
-  const host: HostConfig = { ...input, id: randomUUID() }
   store.set('hosts', [...listHosts(), host])
   return host
 }
@@ -156,6 +159,11 @@ export function deleteHost(id: string): void {
 }
 
 export function updateHost(id: string, input: HostInput): HostConfig {
+  const updated: HostConfig = {
+    ...input, id, jumps: parseJumpHosts(input.jumps),
+    tunnels: parseTunnelRules(input.tunnels ?? listHosts().find((host) => host.id === id)?.tunnels)
+  }
+  resolveJumpPath(updated, listHosts())
   if (input.group?.trim()) {
     const name = cleanGroupName(input.group)
     const groups = listGroups()
@@ -166,7 +174,6 @@ export function updateHost(id: string, input: HostInput): HostConfig {
   const hosts = listHosts()
   const idx = hosts.findIndex((h) => h.id === id)
   if (idx === -1) throw new Error('主机不存在')
-  const updated: HostConfig = { ...input, id }
   hosts[idx] = updated
   store.set('hosts', hosts)
   return updated
@@ -183,6 +190,13 @@ export function createHostBackup(
   const references = new Map<string, CredentialReference>()
 
   const hosts = listHosts().map((host): HostConfig => {
+    for (const jump of host.jumps ?? []) {
+      if (jump.type !== 'direct') continue
+      const id = jump.auth.type === 'password' ? jump.auth.passwordId : jump.auth.keyId
+      if (!id) continue
+      const type = jump.auth.type
+      references.set(`${type}:${id}`, { type, id, label: (type === 'password' ? passwordMap : keyMap).get(id) ?? '' })
+    }
     if (host.auth.type === 'password') {
       if (host.auth.password) omittedSecrets++
       if (host.auth.passwordId) {
@@ -266,6 +280,8 @@ export function parseHostBackup(value: unknown): HostBackupDocument {
       host: requiredString(host.host, 'host'),
       port: host.port,
       username: requiredString(host.username, 'username'),
+      ...(host.tunnels !== undefined ? { tunnels: parseTunnelRules(host.tunnels) } : {}),
+      ...(host.jumps !== undefined ? { jumps: parseJumpHosts(host.jumps) } : {}),
       ...(typeof host.group === 'string' && host.group.trim() ? { group: host.group } : {})
     }
     if (!host.auth || (host.auth.type !== 'password' && host.auth.type !== 'key')) {

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Activity,
   CloudUpload,
+  Shield,
   Copy,
   Check,
   KeyRound,
@@ -219,7 +220,9 @@ function SettingsSection({
   )
 }
 
-type SettingsCategory = 'terminal' | 'interface' | 'monitor' | 'transfer' | 'backup' | 'sync' | 'about'
+import { HostTrustSettings } from './HostTrust'
+
+type SettingsCategory = 'terminal' | 'interface' | 'monitor' | 'transfer' | 'backup' | 'sync' | 'trust' | 'about'
 
 interface SettingsCategoryItem {
   id: SettingsCategory
@@ -380,6 +383,12 @@ export function SettingsWorkspace({ onHostsImported }: SettingsWorkspaceProps) {
       label: t('settings.cloudSync'),
       description: syncLabel('加密同步 SSH 主机和关联凭证', 'Sync encrypted SSH hosts and their credentials'),
       icon: CloudUpload
+    },
+    {
+      id: 'trust',
+      label: syncLabel('信任', 'Trust'),
+      description: syncLabel('管理已信任的 SSH 主机', 'Manage trusted SSH hosts'),
+      icon: Shield
     },
     {
       id: 'about',
@@ -1431,6 +1440,7 @@ export function SettingsWorkspace({ onHostsImported }: SettingsWorkspaceProps) {
             </Tabs>
           </TabsContent>
 
+          <TabsContent value="trust"><HostTrustSettings /></TabsContent>
           <TabsContent value="about" className="settings-restored settings-about">
             <SettingsSection title={t('settings.appInfo')} showTitle={false}>
               <div className="settings-about-brand"><img src={logoUrl} alt="" /><div><h2>APEX SSH</h2><p className="settings-control-description">{t('settings.version')} v{updateStatus?.currentVersion ?? '...'}</p></div></div>
