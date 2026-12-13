@@ -6,6 +6,7 @@ const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 
 async function verify() {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'apex-alignment-'))
+  await fs.writeFile(path.join(profile, 'apex-settings.json'), JSON.stringify({ settings: { language: 'zh-CN' } }))
   const screenshots = process.env.APEX_UI_EVIDENCE || profile
   await fs.mkdir(screenshots, { recursive: true })
   const env = { ...process.env }
@@ -18,15 +19,37 @@ async function verify() {
   try {
     const page = await app.firstWindow()
     page.setDefaultTimeout(7000)
+    await page.waitForLoadState()
+    await page.locator('html[lang="zh-CN"]').waitFor({ state: 'attached' })
     const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
     const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
       const window = BrowserWindow.getAllWindows()[0]
       window.setMinimumSize(1, 1)
       window.setSize(...size)
     }, [width, height])
-    await resize(1024, 760)
+    await resize(1280, 800)
+    await page.waitForFunction(() => innerWidth === 1280)
     await click('新建连接')
     const form = page.getByRole('dialog', { name: '新建连接' })
+    const verifyOverlay = async (dialog, opacity, blur) => {
+      const style = await dialog.evaluate((element) => {
+        const overlay = element.closest('[data-slot="dialog-overlay"]')
+        const css = getComputedStyle(overlay)
+        const context = document.createElement('canvas').getContext('2d')
+        context.fillStyle = css.backgroundColor
+        context.fillRect(0, 0, 1, 1)
+        return {
+          alpha: context.getImageData(0, 0, 1, 1).data[3],
+          blur: css.backdropFilter,
+          coversBackground: document.elementFromPoint(5, 5) === overlay
+        }
+      })
+      assert.ok(Math.abs(style.alpha - opacity * 255) <= 1)
+      assert.equal(style.blur, `blur(${blur}px)`)
+      assert.equal(style.coversBackground, true)
+    }
+    await verifyOverlay(form, 0.45, 2)
+    assert.match(await form.evaluate(el => getComputedStyle(el).boxShadow), /0\.28.*0px 16px 48px/)
     const width = (locator) => locator.evaluate((element) => element.getBoundingClientRect().width)
     assert.equal(await width(form), 560)
     assert.equal((await form.boundingBox()).height, 600)
@@ -48,8 +71,11 @@ async function verify() {
     assert.deepEqual(sectionOrder, ['连接信息', '认证方式', '跳板机', '整理信息'])
     assert.equal(await form.getByRole('button', { name: '创建' }).isDisabled(), true)
     await form.screenshot({ path: path.join(screenshots, '正式程序-新建连接.png'), scale: 'css' })
+    await page.screenshot({ path: path.join(screenshots, '正式程序-新建连接遮罩-1280×800.png'), scale: 'css' })
     await importButton.click()
-    await page.getByRole('dialog', { name: /导入/ }).waitFor()
+    const importDialog = page.getByRole('dialog', { name: /导入/ })
+    await importDialog.waitFor()
+    await verifyOverlay(importDialog, 0.7, 4)
     assert.equal(await page.getByRole('dialog', { includeHidden: true }).count(), 2)
     await page.keyboard.press('Escape')
     assert.equal(await form.getByRole('button', { name: '创建' }).isDisabled(), true)
@@ -57,6 +83,8 @@ async function verify() {
     assert.equal(await width(form.getByRole('tablist', { name: '认证方式' })), 192)
     await resize(360, 650)
     await page.waitForFunction(() => innerWidth === 360)
+    await verifyOverlay(form, 0.45, 2)
+    await page.screenshot({ path: path.join(screenshots, '正式程序-新建连接遮罩-360×650.png'), scale: 'css' })
     await form.getByRole('tab', { name: '密码' }).click()
     assert.equal(await form.locator('#nc-password').count(), 1)
     await form.getByRole('switch', { name: '跳板机' }).click()
@@ -82,6 +110,7 @@ async function verify() {
     await click('配置和连接')
     const hub = page.getByRole('dialog', { name: '配置和连接' })
     assert.equal((await hub.boundingBox()).height, 576)
+    await verifyOverlay(hub, 0.7, 4)
     assert.equal(await hub.getByRole('button', { name: '连接', exact: true }).getAttribute('data-variant'), 'secondary')
     await hub.screenshot({ path: path.join(screenshots, '正式程序-配置和连接.png') })
     await hub.getByRole('button', { name: '凭证管理' }).click()

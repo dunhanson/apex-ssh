@@ -313,7 +313,11 @@ export function ConnectionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="connection-editor" aria-describedby="connection-editor-description">
+        <DialogContent
+          className="connection-editor"
+          overlayVariant={isEdit ? 'default' : 'subtle'}
+          aria-describedby="connection-editor-description"
+        >
           <DialogHeader className="connection-editor-header">
             {onBack && (
               <button
