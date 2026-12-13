@@ -74,6 +74,16 @@ SSH terminal · SFTP · Host monitoring · Encrypted backups and sync
       The Windows installer edition checks for and downloads updates in the background. When the main window shows <strong>Update ready</strong>, you can read the full release notes in your interface language, defer the update, or restart to install it.
     </td>
   </tr>
+  <tr>
+    <td width="50%">
+      <h3>🔐 Host Trust and Authentication</h3>
+      Review the SSH host fingerprint on first connection. Apex SSH stops the connection if a saved fingerprint changes. Supports server-driven keyboard-interactive authentication, including one-time codes.
+    </td>
+    <td width="50%">
+      <h3>🔀 Jump Hosts and Tunnels</h3>
+      Connect to a target through one or more jump hosts. Manage local, remote, and dynamic SOCKS5 port forwarding from the session.
+    </td>
+  </tr>
 </table>
 
 ## 📥 Download
